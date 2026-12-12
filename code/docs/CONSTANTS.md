@@ -10,7 +10,7 @@ Every fixed number in the code, where it lives, and where it came from.
 | `FALLBACK_BETA` / `fallbacks="default"` | `server-side-fallback-2026-07-01` | `campaign_agent/llm.py` | Claude API refusal fallback, opt-in by default for Opus 5.5. |
 | `PRICES` | Opus 5.5: $4 input, $20 output, $5 cache write, $0.20 cache read per million tokens | `campaign_agent/llm.py` | Claude API price list (cache write = 1.25 × input for the 5-minute cache). |
 | `SDK_MAX_RETRIES`, `REQUEST_TIMEOUT_S` | 6, 900 s | `campaign_agent/llm.py` | The SDK's own retries on 429/5xx; a long adaptive-thinking turn can take minutes. |
-| `EXTRA_ATTEMPTS`, `BACKOFF_S` | 4, 20 s × attempt | `campaign_agent/llm.py` | Our retries on top, for connection drops mid-stream. Kept the 500-case run free of failed cases. |
+| `MAX_ATTEMPTS`, `BACKOFF_S` | 4, 20 s × attempt | `campaign_agent/llm.py` | Our own attempts per turn (3 retries) on top of the SDK retries, for connection drops mid-stream. Kept the 500-case run free of failed cases. |
 | `MAX_TURNS` | 24 | `campaign_agent/agent.py` | Upper bound on model turns per case. The sample case used 2. |
 | `MAX_GATE_ROUNDS` | 2 | `campaign_agent/agent.py` | The gate sends problems back at most twice; a third failing submission is rejected and the case gets the default plan (D13). In the scored run, 21 cases had a rejection and all fixed it. |
 | `MAX_SUBMIT_ERRORS` | 3 | `campaign_agent/agent.py` | A `submit_plan` that raises in code three times will not be fixed by more turns; the case gets the default plan (D9). |

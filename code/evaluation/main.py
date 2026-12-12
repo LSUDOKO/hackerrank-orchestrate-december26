@@ -172,7 +172,7 @@ def usage_markdown(usage_path: Path, requests: int) -> str:
         f"| Total tokens | {total / requests:,.0f} |",
         f"| Estimated cost (USD) | {cost / requests:.4f} |",
         "",
-        f"Prices used: " + "; ".join(f"{m} ${p[0]}/${p[1]}/${p[2]}/${p[3]}" for m, p in PRICES.items() if m in totals) + ".",
+        "Prices used: " + "; ".join(f"{m} ${p[0]}/${p[1]}/${p[2]}/${p[3]}" for m, p in PRICES.items() if m in totals) + ".",
         f"Refusals that ended a call: {refusals}. Calls rescued by the server-side refusal fallback: {fallbacks}.",
         "",
     ]
@@ -216,7 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     run = args.run or ("sample" if args.sample else "scored")
     csv_path = args.csv or (CODE / "runs" / "sample_output.csv" if args.sample else CODE.parent / "output.csv")
     store = DataStore.load(CODE.parent / "dataset")
-    rows = list(csv.DictReader(open(csv_path, encoding="utf-8")))
+    with open(csv_path, encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
     results = evaluate(store, rows, CODE / "traces" / run)
     gold_scores = None
     if args.sample:

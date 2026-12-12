@@ -14,8 +14,8 @@ Read from the saved traces. A gate rejection is a `submit_plan` the code sent ba
 |---|---|
 | Model turns per case (mean) | 2.13 |
 | Cases that called `view_creative` | 173 (35%), 318 calls |
-| Cases that called `get_records` | 83 (17%), 83 calls |
-| Cases that called `try_policy` | 350 (70%), 351 calls |
+| Cases that called `get_records` | 81 (16%), 81 calls |
+| Cases that called `try_policy` | 352 (70%), 353 calls |
 | Cases that called `submit_plan` | 500 (100%), 521 calls |
 | Cases with at least one gate rejection, then fixed | 21 |
 | Tool errors returned to the model | 11 |

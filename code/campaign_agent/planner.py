@@ -128,6 +128,8 @@ def evidence_block(facts: CaseFacts, pair: Pair, policy: Policy) -> str | None:
         return f"qualifying outcome report is {pair.outcome_status}"
     if (pair.outcomes or 0) < max(policy.min_outcomes, 1):
         return f"only {pair.outcomes or 0} confirmed outcomes (needs {max(policy.min_outcomes, 1)})"
+    if pair.spend <= 0:
+        return "no recorded spend to measure cost per outcome from"
     if pair.sec_status != CONFIRMED:
         return f"secondary metric is {pair.sec_status}"
     if not req.passes(pair.sec_rate):
@@ -217,12 +219,12 @@ class Room:
                 self.group_room[i] -= usd
 
 
-def greedy_plan(facts: CaseFacts, policy: Policy | None = None, budget: float | None = None) -> Plan:
+def greedy_plan(facts: CaseFacts, policy: Policy | None = None) -> Plan:
     """Fill the budget in efficiency order; each pair takes all the room it has."""
     policy = policy or Policy()
     if policy.options:
-        return options_plan(facts, policy, budget)
-    ledger = Room(facts, policy, facts.request.budget if budget is None else budget)
+        return options_plan(facts, policy)
+    ledger = Room(facts, policy, facts.request.budget)
     allocations, steps = [], []
     for pair in ranked_candidates(facts, policy):
         if ledger.budget <= EPS:
@@ -303,8 +305,8 @@ def evaluate_options(facts: CaseFacts, policy: Policy, chosen: list[Option], bud
     return score, detail
 
 
-def options_plan(facts: CaseFacts, policy: Policy, budget: float | None = None) -> Plan:
-    budget = facts.request.budget if budget is None else budget
+def options_plan(facts: CaseFacts, policy: Policy) -> Plan:
+    budget = facts.request.budget
     best, steps, projections = None, [], {}
     for k in range(0, min(policy.max_options, len(policy.options)) + 1):
         for combo in itertools.combinations(policy.options, k):
@@ -331,12 +333,11 @@ def options_plan(facts: CaseFacts, policy: Policy, budget: float | None = None) 
 
 # ---- audit ---------------------------------------------------------------------------
 
-def check_allocations(facts: CaseFacts, allocations: list[dict], policy: Policy | None = None,
-                      budget: float | None = None) -> list[str]:
+def check_allocations(facts: CaseFacts, allocations: list[dict], policy: Policy | None = None) -> list[str]:
     """Hard-constraint audit of any plan. Returns human-readable problems (empty = valid)."""
     policy = policy or Policy()
     req = facts.request
-    budget = req.budget if budget is None else budget
+    budget = req.budget
     problems: list[str] = []
     total = 0.0
     used_scope: dict[str, float] = {}

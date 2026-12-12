@@ -15,6 +15,9 @@ import time
 from dataclasses import dataclass, field
 
 import anthropic
+from anthropic.types.beta import BetaFallbackMessageIterationUsage, BetaMessage, BetaMessageIterationUsage, BetaUsage
+
+TokenUsage = BetaUsage | BetaMessageIterationUsage | BetaFallbackMessageIterationUsage
 
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
@@ -22,7 +25,7 @@ MAX_TOKENS = 32000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 SDK_MAX_RETRIES = 6  # the SDK's own retries on 429/5xx, with its backoff
 REQUEST_TIMEOUT_S = 900  # a long adaptive-thinking turn can take minutes
-EXTRA_ATTEMPTS = 4  # our retries on top, for connection drops mid-stream
+MAX_ATTEMPTS = 4  # our own attempts per turn (3 retries), on top of the SDK retries, for drops mid-stream
 BACKOFF_S = 20  # seconds, multiplied by the attempt number
 
 # USD per million tokens: input, output, cache write (5 min), cache read.
@@ -55,7 +58,7 @@ class Ledger:
     fallbacks: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, model: str, usage: object, count_call: bool = True) -> None:
+    def add(self, model: str, usage: TokenUsage, count_call: bool = True) -> None:
         with self.lock:
             u = self.by_model.setdefault(model, ModelUsage())
             u.calls += int(count_call)
@@ -64,7 +67,7 @@ class Ledger:
             u.cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
             u.cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
 
-    def record(self, response: object) -> None:
+    def record(self, response: BetaMessage) -> None:
         usage = response.usage
         iterations = [it for it in (getattr(usage, "iterations", None) or []) if it.type in ("message", "fallback_message")]
         if iterations:
@@ -95,9 +98,9 @@ def client() -> anthropic.Anthropic:
     return _CLIENT
 
 
-def call(system: list[dict], messages: list[dict], tools: list[dict], effort: str = EFFORT) -> object:
+def call(system: list[dict], messages: list[dict], tools: list[dict], effort: str = EFFORT) -> BetaMessage:
     """One streamed model turn with refusal fallback; returns the final message."""
-    for attempt in range(1, EXTRA_ATTEMPTS + 1):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             with client().beta.messages.stream(
                 model=MODEL,
@@ -115,7 +118,7 @@ def call(system: list[dict], messages: list[dict], tools: list[dict], effort: st
             LEDGER.record(response)
             return response
         except (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.RateLimitError):
-            if attempt == EXTRA_ATTEMPTS:
+            if attempt == MAX_ATTEMPTS:
                 raise
             time.sleep(BACKOFF_S * attempt)
     raise AssertionError("the loop returns or raises")

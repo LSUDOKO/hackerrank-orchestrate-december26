@@ -164,3 +164,23 @@ Chose to keep `output.csv` exactly as the submitted run wrote it, over rerunning
 - **Not changed: the "where could we repeat it" family.** 32 scored requests, none in the sample. The closest sample, case_32, proposes a follow-up test only because its question says "specify a follow-up". The statement asks for one "when more evidence would change the decision". Both runs give the analyzed test alone on most of the 32. A prompt rule and a full rerun could make this uniform; it was left as a known instability rather than tuned without an answer key.
 - **Not changed: evidence refs.** The worked plans cite deliveries for 17 of 211 unfunded ad-scope pairs. No property tested (rank, block reason, being named in the rationale, beating the funded ad) separates those 17, so `core_refs` still cites the deliveries of funded pairs only.
 - **Packaging.** `code/.cache/` (570 decoded frames from an earlier layout) was deleted; the media cache lives at the repository root, and the zip command excludes `.cache/`.
+
+## D17. A peer extract can set an engagement target when it measures the same thing (agent decision under the user's delegation)
+
+Chose to compute, in code, whether a reference extract named in the question is comparable with the client's own delivery, and to show that fact in the case file, over leaving the judgment to the prompt. The statement says peer performance is a benchmark "only when the goal, audience, and measurement window are comparable". The prompt said a peer creative is "a source of ideas only" and that clicks are not qualifying outcomes. The model read that as "never a benchmark".
+
+- **Found by** reading all 19 scored "Can we use <peer> to set an engagement target for the next creative test? Use delivery_X as the reference extract" requests against the raw tables. The data is built as a contrast. In 9 of them the extract's funnel report has the same event (`outbound_click`), the same definition text and the same reporting window as a report on the client's own delivery, and its scope has the same nine audience and placement attributes as an eligible case scope. In the other 10, the extract counts "all counted interactions, including clicks and reactions" over a different window, or its scope differs. `output.csv` said "do not use" in all 19.
+- **Rule (`context.py: _benchmark_fit`).** For every delivery the question names, the case file now says either "comparable for engagement", with both rates (count over impressions, e.g. 4.50% against the client's 2.95%), or "not comparable" with the reason. When the extract has no report of the request's success event, it also says the extract is no benchmark for the outcome or for spend.
+- **Scope.** The rule changes the case file of exactly 17 of 537 requests (checked by diffing every case file). The 40 "past campaign report looks stronger" requests also name a delivery, but their extracts sit in an ineligible scope with no matching client report, so their case files are unchanged. No sample request names a delivery.
+- **Rerun.** Those 17 requests were rerun through the agent, after backing up `output.csv` and their traces outside `code/`. Allocations, unallocated budget and metrics are unchanged on all 17. The 9 comparable ones now answer "use it only for an outbound-click target" with both rates; the 8 others still answer no, for the stated reason. The run is 500 PASS; the samples still score 1.000 on allocations, unallocated and metrics.
+
+## D18. Robustness fixes found by a code review (agent decision under the user's delegation)
+
+A rubric review of the code found gaps that no submitted row had hit. Each was checked against all 537 traces before and after the fix; the offline output and every other case file are byte-identical.
+
+- A request whose model call still fails after every retry now gets the default plan's row instead of no row (`main.py`). No trace is saved, so a resumed run retries it.
+- An accepted plan that cannot be built into a row (a malformed written part) falls back to the default plan instead of raising (`agent.py: run_case`).
+- An analyzed test is visible only when all its arms are reported by the cutoff (`max`, not `min`, in the gate and in `evidence.py`).
+- The gate now also checks scope exclusions against the case text, refuses a cap override above the ad limit in force, and refuses a booking option with only half of a stated secondary rate. The one scope exclusion in any trace (sample case_04) still passes.
+- `get_records` says when it returns only the first 40 IDs. A pair with no recorded spend is blocked instead of dividing by zero.
+- Unused `budget` parameters were removed, `EXTRA_ATTEMPTS` was renamed `MAX_ATTEMPTS`, and the SDK types replaced `object` in `llm.py`.

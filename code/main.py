@@ -65,13 +65,16 @@ def run_agent(store: DataStore, index: SourceIndex, todo: list[dict], trace_dir:
     """Run the agent on each request in parallel, saving each trace as soon as it finishes."""
     results: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(run_case, store, index, r): r["case_id"] for r in todo}
+        futures = {pool.submit(run_case, store, index, r): r for r in todo}
         for n, fut in enumerate(as_completed(futures), 1):
-            case_id = futures[fut]
+            case_id = futures[fut]["case_id"]
             try:
                 res = fut.result()
-            except Exception as exc:  # keep going; the case is retried on the next run
-                print(f"[{n}/{len(todo)}] {case_id} FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
+            except Exception as exc:  # e.g. the API still failing after every retry
+                # The CSV still gets the default plan's valid row. No trace is saved, so a rerun retries the case.
+                results[case_id] = offline_row(store, index, futures[fut])
+                print(f"[{n}/{len(todo)}] {case_id} FAILED, default row written: {type(exc).__name__}: {exc}",
+                      file=sys.stderr)
                 continue
             save_trace(trace_dir, res)
             results[case_id] = res.row

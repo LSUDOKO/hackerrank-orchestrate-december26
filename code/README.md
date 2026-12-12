@@ -55,13 +55,14 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
    - **Fundable.** A pair needs a confirmed qualifying outcome and a settled secondary rate that meets the limit, both visible by the cutoff.
 4. **Gate** (`agent.py: gate`). It re-checks the submission:
    - unknown IDs;
-   - exclusions whose quote is not in the request, brief, limit reasons or ad copy;
+   - exclusions (of an ad or a whole scope) whose quote is not in the request, brief, limit reasons or ad copy;
+   - cap overrides above the ad limit in force, and booking options with half a stated secondary;
    - analyzed tests that do not exist or were reported after the cutoff;
    - citations after the cutoff;
    - net value with no value per outcome;
-   - exact ties funded without a stated reason.
+   - an exact tie split by the default rules with no exclusion to settle it.
 
-   Problems go back to the model, at most twice. A submission that still fails after that is rejected (D13). The row then comes from the default rules, which are always valid. The same happens when the model never submits, when `submit_plan` raises in code three times, or when the finished row fails `validate_row`. Every request gets a valid row.
+   Problems go back to the model, at most twice. A submission that still fails after that is rejected (D13). The row then comes from the default rules, which are always valid. The same happens when the model never submits, when `submit_plan` raises in code three times, when the accepted plan cannot be built into a row or fails `validate_row`, and when the API call itself still fails after every retry. In that last case no trace is saved, so the next resumed run tries the request again. Every request gets a valid row.
 5. **Answer** (`campaign_agent/answer.py`, `evidence.py`). Code writes:
    - `allocations_json` and `unallocated_budget_usd` (rollout allocations only);
    - `decision_metrics_json`, covering every ad in every eligible scope;
@@ -153,7 +154,7 @@ The submitted `output.csv` came from one `--fresh` run of all 500 scored request
 | Rows written by the agent / by the fallback | 500 / 0 |
 | Evaluator verdicts | 500 PASS, 0 WARN, 0 FAIL |
 | Cases where the gate sent a plan back and the model fixed it | 21 |
-| Model calls, tokens, cost | 1,070 calls; 13.3 M tokens; $27.66 ($0.055 per request), both segments |
+| Model calls, tokens, cost | 1,118 calls; 13.9 M tokens; $29.20 ($0.058 per request), all segments including the D17 rerun |
 | Refusals, refusal fallbacks | 0, 0 |
 | Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.961, precision 0.965 |
 | Hand-checked scored cases (`evaluation/cases.md`) | 10 / 10 |
@@ -166,6 +167,8 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 - No scored trace ended with gate problems or a validation problem, so the stricter paths would not have changed any row.
 - Three sample cases were rerun live through the new loop and matched the worked plans.
 
+**Later fixes (D17, D18).** A data audit found that the agent refused every peer engagement target, even where the extract measures the same event, definition, window and scope as the client's delivery. Code now computes that comparability and states it in the case file. This changed the case file of exactly 17 requests, which were rerun; their allocations, unallocated budget and metrics did not change. The robustness fixes of D18 change no case file and no row.
+
 ## Failures found during development, and their fixes
 
 | Failure | Cause | Fix |
@@ -176,6 +179,7 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 | case_08 and case_25 ran out of turns | The quote check raised on an ad with no copy; the model kept resubmitting | Guard for empty text, and stop after three `submit_plan` errors |
 | `cases.md` header parsed as a case | Parser read every table row | Only rows whose first cell is a case ID |
 | case_164 and case_323 reported 27 outcomes for ad_01; the signed counts were 23 and 13 | The latest snapshot by date was an operational dashboard export, and the evaluator made the same assumption | Operational exports are never confirmed counts, in both paths; the two cases were rerun (D15) |
+| All 19 "set an engagement target from <peer>" requests answered no, 9 of them wrongly | The prompt's "a peer creative is a source of ideas only" outweighed the statement's "a benchmark when comparable" | Comparability is computed in code and stated in the case file; the 17 affected requests were rerun (D17) |
 
 ## Nondeterminism
 

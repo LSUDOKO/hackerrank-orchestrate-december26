@@ -78,7 +78,7 @@ def gate(store: DataStore, index: SourceIndex, facts: CaseFacts, sub: dict) -> t
             rows = store.ab_by_comparison.get(c["comparison_id"] or "", [])
             if not rows:
                 problems.append(f"analyzed comparison {c['comparison_id']} does not exist")
-            elif min(r["reported_on"] for r in rows) > req.as_of:
+            elif max(r["reported_on"] for r in rows) > req.as_of:  # every arm must be visible
                 problems.append(f"{c['comparison_id']} was reported after the cutoff")
             elif set(c["arms"]) - {r["arm_id"] for r in rows}:
                 problems.append(f"{c['comparison_id']} arms must be its recorded arm IDs: {sorted({r['arm_id'] for r in rows})}")
@@ -221,8 +221,12 @@ def run_case(store: DataStore, index: SourceIndex, row: dict) -> CaseResult:
     _converse(session)
     trace["finished"] = time.time()
     if session.accepted:
-        result = _agent_row(session)
-        return result or _fallback_row(session, "accepted plan failed row validation")
+        try:
+            result = _agent_row(session)
+        except (KeyError, TypeError, ValueError) as exc:  # submit_plan is non-strict: a malformed written part
+            session.trace["row_error"] = f"{type(exc).__name__}: {exc}"
+            result = None
+        return result or _fallback_row(session, "accepted plan failed row building or validation")
     return _fallback_row(session, "submission rejected by the gate" if session.rejected else "no accepted submission")
 
 

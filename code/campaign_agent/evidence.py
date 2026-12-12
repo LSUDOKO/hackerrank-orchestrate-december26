@@ -117,7 +117,7 @@ class SourceIndex:
             self.published[r["limit_id"]] = r["reported_on"]
         for r in store.tables["ab_tests"]:
             prev = self.published.get(r["comparison_id"])
-            self.published[r["comparison_id"]] = min(prev, r["reported_on"]) if prev else r["reported_on"]
+            self.published[r["comparison_id"]] = max(prev, r["reported_on"]) if prev else r["reported_on"]
         for r in store.tables["video_segment_metrics"]:
             self.published[r["segment_report_id"]] = r["reported_on"]
         for r in store.tables["delivery_report"]:

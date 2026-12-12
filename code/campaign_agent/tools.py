@@ -11,10 +11,10 @@ import json
 from .facts import CaseFacts
 from .media import creative_blocks
 from .planner import GroupCap, Leg, Option, Policy, check_allocations, greedy_plan, ties
+from .store import DataStore
 
 MAX_RECORD_IDS = 40  # per get_records call; keeps one tool result small
 MIN_QUOTE_CHARS = 8  # an exclusion quote must be a phrase, not a word
-from .store import DataStore
 
 NUM_OR_NULL = {"type": ["number", "null"]}
 STR_OR_NULL = {"type": ["string", "null"]}
@@ -142,6 +142,11 @@ def policy_problems(facts: CaseFacts, store: DataStore, raw: dict) -> list[str]:
         check(e.get("ad_id"), e.get("scope_id"), "excluded")
     for c in raw.get("cap_overrides") or []:
         check(c["ad_id"], c["scope_id"], "cap_overrides")
+        pair = facts.pair(c["ad_id"], c["scope_id"])
+        limit = pair.limit_row["max_spend_usd"] if pair and pair.limit_row else None
+        if limit is not None and float(c["cap_usd"]) > limit + 1e-9:
+            problems.append(f"cap_overrides: ${c['cap_usd']} for {c['ad_id']}@{c['scope_id']} is above the ad limit in "
+                            f"force (${limit:g}); an override may only lower a cap.")
     for g in raw.get("shared_caps") or []:
         for a in g["ad_ids"]:
             check(a, None, "shared_caps")
@@ -150,6 +155,10 @@ def policy_problems(facts: CaseFacts, store: DataStore, raw: dict) -> list[str]:
     for o in raw.get("booking_options") or []:
         for l in o["legs"]:
             check(l["ad_id"], l["scope_id"], f"booking option {o['label']}")
+        count, base = o.get("stated_secondary_count"), o.get("stated_secondary_base")
+        if (count is None) != (base is None) or (base is not None and base <= 0):
+            problems.append(f"booking option {o['label']}: give both the stated secondary count and a base above 0, "
+                            "or neither.")
     return problems
 
 
@@ -158,7 +167,7 @@ def _norm(text: str) -> str:
 
 
 def unquoted_exclusions(store: DataStore, facts: CaseFacts, raw: dict) -> list[str]:
-    """Exclusions of an ad (not a whole scope) whose quote is not found in the case's own text."""
+    """Exclusions (of an ad or a whole scope) whose quote is not found in the case's own text."""
     req = facts.request
     sources = [req.question, store.briefs.get(req.campaign_id, "")]
     for scope in facts.scopes:
@@ -167,11 +176,9 @@ def unquoted_exclusions(store: DataStore, facts: CaseFacts, raw: dict) -> list[s
     haystack = _norm(" \n ".join(str(text or "") for text in sources))
     problems = []
     for e in raw.get("excluded") or []:
-        if not e.get("ad_id"):
-            continue
         quote = _norm(e.get("quote") or "")
         if len(quote) < MIN_QUOTE_CHARS or quote not in haystack:
-            problems.append(f"exclusion of {e['ad_id']}: quote {e.get('quote')!r} is not found word for word in the "
+            problems.append(f"exclusion of {e.get('ad_id') or e.get('scope_id')}: quote {e.get('quote')!r} is not found word for word in the "
                             "request, brief, limit reasons or ad copy. Quote the rule exactly, or drop the exclusion.")
     return problems
 
@@ -195,7 +202,9 @@ def get_records(store: DataStore, facts: CaseFacts, ids: list[str]) -> list[dict
               "ab-test_": ("ab_tests", "comparison_id", "reported_on"),
               "video-segment_": ("video_segment_metrics", "segment_report_id", "reported_on"),
               "scope_": ("case_scopes", "scope_id", None), "ad_": ("ads", "ad_id", None)}
-    out = []
+    out: list[dict] = []
+    if len(ids) > MAX_RECORD_IDS:
+        out.append({"note": f"only the first {MAX_RECORD_IDS} of {len(ids)} IDs are returned; ask again for the rest"})
     for rid in ids[:MAX_RECORD_IDS]:
         prefix = next((p for p in tables if rid.startswith(p)), None)
         if not prefix:

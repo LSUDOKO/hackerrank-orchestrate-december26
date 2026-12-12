@@ -66,10 +66,45 @@ def _ad_line(store: DataStore, ad_id: str) -> str:
             f"    copy: {ad['ad_copy']!r}")
 
 
+SCOPE_KEYS = ("country", "region", "audience", "platform", "channel", "device", "os", "language", "age_band")
+
+
 def _scope_line(scope: dict) -> str:
-    keys = ("country", "region", "audience", "platform", "channel", "device", "os", "language", "age_band")
-    desc = ", ".join(f"{k}={scope.get(k)}" for k in keys if scope.get(k))
-    return desc
+    return ", ".join(f"{k}={scope.get(k)}" for k in SCOPE_KEYS if scope.get(k))
+
+
+def _rate(count: int, delivery: dict) -> str:
+    return f"{count}/{delivery['impressions']} impressions = {100 * count / delivery['impressions']:.2f}%"
+
+
+def _benchmark_fit(store: DataStore, facts: CaseFacts, delivery_id: str) -> str:
+    """Whether a named reference delivery is comparable with the client's own, by the brief's rule:
+    same audience and placement, and a funnel report with the same event, definition and window."""
+    req = facts.request
+    ext = store.deliveries[delivery_id]
+    ext_scope = store.scopes.get(ext["scope_id"], {})
+    same_market = [s for s in facts.scopes if s["eligible"] and all(s.get(k) == ext_scope.get(k) for k in SCOPE_KEYS)]
+
+    def visible(delivery: str) -> list[dict]:
+        return [o for o in store.outcomes_by_delivery.get(delivery, []) if o["reported_on"] <= req.as_of
+                and o["count"] is not None]
+
+    no_outcome = ("" if any(o["event"] == req.success_event for o in visible(delivery_id))
+                  else f" It has no {req.success_event} report, so it is no benchmark for the qualifying outcome or for spend.")
+    if not same_market:
+        return f"      benchmark fit (code): not comparable: no eligible case scope has its audience and placement.{no_outcome}"
+    for o in (o for o in visible(delivery_id) if o["stage"] == "funnel"):
+        for scope in same_market:
+            for d in store.deliveries_by_scope.get(scope["scope_id"], []):
+                for c in visible(d["delivery_id"]):
+                    if c["event"] == o["event"] and c["measurement_definition"] == o["measurement_definition"]:
+                        return (f"      benchmark fit (code): comparable for engagement. Same audience and placement as "
+                                f"{scope['scope_id']}; {o['report_id']} has the same event ({o['event']}), definition and "
+                                f"reporting window as the client's {c['report_id']} on {d['delivery_id']}. By the brief's "
+                                f"rule it can set an {o['event']} target for the creative test: {_rate(o['count'], ext)} "
+                                f"against the client's {_rate(c['count'], d)}.{no_outcome}")
+    return ("      benchmark fit (code): not comparable: no client report in the same market has the same event, "
+            f"definition and reporting window.{no_outcome}")
 
 
 def _request_section(store: DataStore, req: Request) -> list[str]:
@@ -114,8 +149,9 @@ def _scopes_section(store: DataStore, facts: CaseFacts, ad_ids: set[str], delive
     return out
 
 
-def _related_section(store: DataStore, req: Request, ad_ids: set[str], delivery_ids: set[str]) -> list[str]:
+def _related_section(store: DataStore, facts: CaseFacts, ad_ids: set[str], delivery_ids: set[str]) -> list[str]:
     """Records outside the case scopes: IDs the question names, and the campaign's peer ads."""
+    req = facts.request
     extra = []
     for sid in sorted(set(ID_PATTERN.findall(req.question))):
         if sid.startswith("delivery_") and sid in store.deliveries and sid not in delivery_ids:
@@ -123,6 +159,7 @@ def _related_section(store: DataStore, req: Request, ad_ids: set[str], delivery_
             scope = store.scopes.get(d["scope_id"], {})
             extra.append(f"- referenced {sid} in {d['scope_id']} ({_scope_line(scope)}), case={scope.get('case_id')}")
             extra += _delivery_block(store, sid, req.as_of)
+            extra.append(_benchmark_fit(store, facts, sid))
             ad_ids.add(d["ad_id"])
             delivery_ids.add(sid)
         elif sid.startswith("ad_"):
@@ -163,7 +200,7 @@ def case_file(store: DataStore, facts: CaseFacts) -> str:
     sections = [
         _request_section(store, facts.request),
         _scopes_section(store, facts, ad_ids, delivery_ids),
-        _related_section(store, facts.request, ad_ids, delivery_ids),
+        _related_section(store, facts, ad_ids, delivery_ids),
         ["## Ads (open media with view_creative)"] + [_ad_line(store, a) for a in sorted(ad_ids)],
         _defaults_section(facts),
     ]
