@@ -1,24 +1,28 @@
-"""Per-case checks that need no answer key: evidence, reasoning and decision.
+"""Per-case checks that need no answer key: evidence, reasoning, decision and the agent's trace.
 
 Each check returns a list of findings. A finding is ("fail" | "warn", message).
 The metric check recomputes spend and outcomes straight from the raw tables, by a
-path separate from campaign_agent.facts, so a bug there shows up here.
+path separate from campaign_agent.facts, so a bug there shows up here. The trace
+checks read what the agent did, not only what it wrote.
 """
 from __future__ import annotations
 
 import json
 import re
 
+from campaign_agent.context import case_file
 from campaign_agent.evidence import SourceIndex
 from campaign_agent.facts import CaseFacts
 from campaign_agent.planner import Policy, check_allocations, greedy_plan
 from campaign_agent.store import DataStore
+from campaign_agent.tools import unquoted_exclusions
 
 Finding = tuple[str, str]
 TIMESTAMP = re.compile(r"(\d{1,2}):(\d{2}(?:\.\d+)?)")
+DOLLARS = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)")
 
 
-def _cell(row: dict, col: str) -> list:
+def _cell(row: dict, col: str) -> list[dict]:
     return json.loads(row[col])
 
 
@@ -57,6 +61,26 @@ def raw_pair_totals(store: DataStore, scope_id: str, ad_id: str, as_of: str) -> 
     return spend, total
 
 
+QUOTE_MARKS = re.compile(r"[\"“”‘’']")
+VISUAL_WORDS = ("image", "overlay", "frame", "photo", "shot", "scene", "logo", "background", "visual", "artwork", "cover", "subhead")
+
+
+def _is_visual(cr: dict) -> bool:
+    text = ((cr.get("reference") or "") + " " + (cr.get("element") or "")).lower()
+    return bool(TIMESTAMP.search(text)) or any(word in text for word in VISUAL_WORDS)
+
+
+def _grounded_reference(store: DataStore, cr: dict) -> bool:
+    """A reference counts as grounded when it holds a video timestamp, names a visual detail, or quotes
+    a line that appears word for word in the copy of the ad or of its cited source ad."""
+    ref = cr.get("reference") or ""
+    if not ref or _is_visual(cr):
+        return True
+    copies = [store.ads[a]["ad_copy"] or "" for a in (cr.get("ad_variant_id"), cr.get("source_id")) if a in store.ads]
+    fragments = [f.strip(" .,:;") for f in QUOTE_MARKS.split(ref) if len(f.strip(" .,:;")) >= 12]
+    return any(f in copy for f in fragments for copy in copies)
+
+
 def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated: float) -> list[Finding]:
     out: list[Finding] = []
     for m in _cell(row, "decision_metrics_json"):
@@ -69,9 +93,7 @@ def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated:
             out.append(("warn", f"{m['ad_variant_id']} outcomes {m['qualifying_outcomes']} vs latest raw reports {outcomes}"))
     for cr in _cell(row, "creative_recommendations_json"):
         ad = store.ads.get(cr.get("ad_variant_id") or "")
-        ref = cr.get("reference", "")
-        stamps = TIMESTAMP.findall(ref)
-        if ad and not stamps and ref and ref.strip("'\"“”") not in ad["ad_copy"] and "image" not in cr.get("element", "").lower():
+        if ad and not _grounded_reference(store, cr):
             out.append(("warn", f"creative reference for {ad['ad_id']} is not a copy line, timestamp or image detail"))
         if not cr.get("source_id"):
             out.append(("warn", "creative recommendation has no source record"))
@@ -112,6 +134,35 @@ def decision_checks(facts: CaseFacts, row: dict, policy: Policy | None) -> list[
         out.append(("warn", "plan differs from the default rules with no policy reason recorded"))
     if not row["rationale"].strip():
         out.append(("fail", "empty rationale"))
+    return out
+
+
+def tool_calls(trace: dict) -> list[dict]:
+    return [c for turn in trace.get("turns", []) for c in turn["content"] if c.get("type") == "tool_use"]
+
+
+def trace_checks(store: DataStore, facts: CaseFacts, row: dict, trace: dict) -> list[Finding]:
+    """What the agent did: it opened every creative it describes visually, every exclusion still quotes
+    its rule, and every test price it used is stated in the case's evidence."""
+    out: list[Finding] = []
+    viewed = {c["input"].get("ad_id") for c in tool_calls(trace) if c["name"] == "view_creative"}
+    for cr in _cell(row, "creative_recommendations_json"):
+        ad = cr.get("ad_variant_id")
+        if _is_visual(cr) and ad in store.ads and store.ads[ad]["media_path"] and ad not in viewed:
+            out.append(("warn", f"visual detail of {ad} cited but the creative was never opened"))
+    sub = trace.get("submission")
+    if not sub:
+        return out
+    out += [("fail", f"exclusion: {p}") for p in unquoted_exclusions(store, facts, sub["policy"])]
+    stated = {float(x.replace(",", "")) for x in DOLLARS.findall(case_file(store, facts))}
+    for c in sub.get("comparisons") or []:
+        price = c.get("price_per_arm_usd")
+        if price is None:
+            continue
+        fees = c.get("one_time_fees_usd") or 0
+        arms_cost = len(c["arms"]) * price
+        if not {price, arms_cost, arms_cost + fees} & stated:
+            out.append(("warn", f"test price ${price:g} per arm is not stated in the case evidence"))
     return out
 
 

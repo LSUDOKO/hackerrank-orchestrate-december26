@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from .facts import CONFIRMED, PENDING, UNAVAILABLE, CaseFacts, Pair
+from .facts import CONFIRMED, UNAVAILABLE, CaseFacts, Pair
 from .planner import Policy, efficiency, money, primary_value
 from .store import DataStore
 

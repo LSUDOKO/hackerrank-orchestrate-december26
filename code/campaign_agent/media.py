@@ -15,6 +15,8 @@ from pathlib import Path
 # Kept at the repository root, outside code/, so frames cut from the dataset never land in code.zip.
 CACHE = Path(__file__).resolve().parents[2] / ".cache" / "media"
 MAX_FRAMES = 16
+IMAGE_LONG_SIDE = 768  # px; enough to read on-image text
+FRAME_HEIGHT = 360  # px; the source videos are 360 px tall
 
 
 def _ffmpeg(args: list[str]) -> None:
@@ -39,9 +41,9 @@ def _block(jpg: Path) -> dict:
 
 
 def image_blocks(path: Path) -> list[dict]:
-    out = _cached(path, "img768")
+    out = _cached(path, f"img{IMAGE_LONG_SIDE}")
     if not out.exists():
-        _ffmpeg(["-i", str(path), "-vf", "scale='if(gt(iw,ih),768,-2)':'if(gt(iw,ih),-2,768)'", "-q:v", "4", str(out)])
+        _ffmpeg(["-i", str(path), "-vf", f"scale='if(gt(iw,ih),{IMAGE_LONG_SIDE},-2)':'if(gt(iw,ih),-2,{IMAGE_LONG_SIDE})'", "-q:v", "4", str(out)])
     return [_block(out)]
 
 
@@ -58,7 +60,7 @@ def video_blocks(path: Path, times: list[float] | None = None) -> list[dict]:
     for t in times:
         out = _cached(path, f"t{t}")
         if not out.exists():
-            _ffmpeg(["-ss", f"{t}", "-i", str(path), "-frames:v", "1", "-vf", "scale=-2:360", "-q:v", "4", str(out)])
+            _ffmpeg(["-ss", f"{t}", "-i", str(path), "-frames:v", "1", "-vf", f"scale=-2:{FRAME_HEIGHT}", "-q:v", "4", str(out)])
         blocks += [{"type": "text", "text": f"t = {t:.2f}s ({int(t // 60):02d}:{t % 60:05.2f})"}, _block(out)]
     return blocks
 

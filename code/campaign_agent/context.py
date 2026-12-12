@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .facts import CaseFacts, applicable_limit
+from .facts import CaseFacts, Request, applicable_limit
 from .planner import Policy, block_reason, greedy_plan, primary_value, ties
 from .store import DataStore
 
@@ -72,66 +72,77 @@ def _scope_line(scope: dict) -> str:
     return desc
 
 
-def case_file(store: DataStore, facts: CaseFacts) -> str:
-    req = facts.request
-    as_of = req.as_of
-    out = [
+def _request_section(store: DataStore, req: Request) -> list[str]:
+    return [
         f"# Request {req.case_id} (campaign {req.campaign_id})",
         f"question: {req.question}",
-        f"as_of (evidence cutoff): {as_of}   decision_deadline: {req.decision_deadline}",
+        f"as_of (evidence cutoff): {req.as_of}   decision_deadline: {req.decision_deadline}",
         f"budget_usd: {req.budget:g}   objective: {req.objective}   success_event: {req.success_event}",
         f"outcome_value_usd: {req.outcome_value}   incentive_cost_usd: {req.incentive_cost}",
         f"secondary metric: {req.secondary_metric} {req.operator} {req.limit:g}%",
         "",
         "## Campaign brief",
         store.briefs.get(req.campaign_id, "(no brief found)").strip(),
-        "",
-        "## Case scopes",
     ]
-    ad_ids: set[str] = set()
-    delivery_ids: set[str] = set()
+
+
+def _limit_lines(store: DataStore, scope_id: str, as_of: str) -> list[str]:
+    """Every ad-limit row of a scope, tagged with whether it is in force at the cutoff."""
+    rows = store.limits_by_scope.get(scope_id, [])
+    out = []
+    for lim in sorted(rows, key=lambda r: (r["ad_id"], r["effective_on"])):
+        in_force = applicable_limit([r for r in rows if r["ad_id"] == lim["ad_id"]], as_of)
+        tag = "IN FORCE" if in_force and in_force["limit_id"] == lim["limit_id"] else (
+            "not yet effective/published" if lim["effective_on"] > as_of or lim["reported_on"] > as_of else "superseded")
+        out.append(f"    {lim['limit_id']} ad={lim['ad_id']} max_spend=${lim['max_spend_usd']} "
+                   f"remaining_capacity={lim['remaining_capacity']} effective_on={lim['effective_on']} "
+                   f"reported_on={lim['reported_on']} [{tag}] — \"{lim['reason']}\"")
+    return out
+
+
+def _scopes_section(store: DataStore, facts: CaseFacts, ad_ids: set[str], delivery_ids: set[str]) -> list[str]:
+    out = ["## Case scopes"]
     for scope in facts.scopes:
         cap = scope["max_spend_usd"]
         out.append(f"- {scope['scope_id']} eligible={bool(scope['eligible'])} scope_cap="
                    f"{'none' if cap is None else f'${cap:g}'} | {_scope_line(scope)}")
         for d in sorted(store.deliveries_by_scope.get(scope["scope_id"], []), key=lambda r: r["delivery_id"]):
-            out += _delivery_block(store, d["delivery_id"], as_of)
+            out += _delivery_block(store, d["delivery_id"], facts.request.as_of)
             ad_ids.add(d["ad_id"])
             delivery_ids.add(d["delivery_id"])
-        for lim in sorted(store.limits_by_scope.get(scope["scope_id"], []), key=lambda r: (r["ad_id"], r["effective_on"])):
-            in_force = applicable_limit([r for r in store.limits_by_scope[scope["scope_id"]] if r["ad_id"] == lim["ad_id"]], as_of)
-            tag = "IN FORCE" if in_force and in_force["limit_id"] == lim["limit_id"] else (
-                "not yet effective/published" if lim["effective_on"] > as_of or lim["reported_on"] > as_of else "superseded")
-            out.append(f"    {lim['limit_id']} ad={lim['ad_id']} max_spend=${lim['max_spend_usd']} "
-                       f"remaining_capacity={lim['remaining_capacity']} effective_on={lim['effective_on']} "
-                       f"reported_on={lim['reported_on']} [{tag}] — \"{lim['reason']}\"")
-    # IDs the question names that are not in the case scopes (reference deliveries, peer ads...).
-    named = sorted(set(ID_PATTERN.findall(req.question)))
+        out += _limit_lines(store, scope["scope_id"], facts.request.as_of)
+    return out
+
+
+def _related_section(store: DataStore, req: Request, ad_ids: set[str], delivery_ids: set[str]) -> list[str]:
+    """Records outside the case scopes: IDs the question names, and the campaign's peer ads."""
     extra = []
-    for sid in named:
+    for sid in sorted(set(ID_PATTERN.findall(req.question))):
         if sid.startswith("delivery_") and sid in store.deliveries and sid not in delivery_ids:
             d = store.deliveries[sid]
             scope = store.scopes.get(d["scope_id"], {})
             extra.append(f"- referenced {sid} in {d['scope_id']} ({_scope_line(scope)}), case={scope.get('case_id')}")
-            extra += _delivery_block(store, sid, as_of)
+            extra += _delivery_block(store, sid, req.as_of)
             ad_ids.add(d["ad_id"])
             delivery_ids.add(sid)
         elif sid.startswith("ad_"):
             ad_ids.add(sid)
-    peers = [a for a in store.peer_ads if a["campaign_id"] == req.campaign_id]
-    for peer in peers:
+    for peer in (a for a in store.peer_ads if a["campaign_id"] == req.campaign_id):
         ad_ids.add(peer["ad_id"])
         for d in store.deliveries_by_ad.get(peer["ad_id"], []):
             if d["delivery_id"] not in delivery_ids:
                 scope = store.scopes.get(d["scope_id"], {})
                 extra.append(f"- peer delivery {d['delivery_id']} in {d['scope_id']} ({_scope_line(scope)})")
-                extra += _delivery_block(store, d["delivery_id"], as_of)
+                extra += _delivery_block(store, d["delivery_id"], req.as_of)
                 delivery_ids.add(d["delivery_id"])
-    if extra:
-        out += ["", "## Referenced and peer records"] + extra
-    out += ["", "## Ads (open media with view_creative)"] + [_ad_line(store, a) for a in sorted(ad_ids)]
-    out += ["", "## Code's per-pair facts at the cutoff (default rules)"]
+    return ["## Referenced and peer records"] + extra if extra else []
+
+
+def _defaults_section(facts: CaseFacts) -> list[str]:
+    """What code's default rules make of each pair, so the model sees what its policy changes."""
+    req = facts.request
     policy = Policy()
+    out = ["## Code's per-pair facts at the cutoff (default rules)"]
     for p in facts.pairs:
         value = primary_value(req, p, policy)
         out.append(f"- {p.ad_id}@{p.scope_id}: spend=${p.spend:g} outcomes={p.outcomes} ({p.outcome_status}) "
@@ -142,4 +153,18 @@ def case_file(store: DataStore, facts: CaseFacts) -> str:
     out.append(f"Default plan: {plan.allocations} unallocated={plan.unallocated}")
     for group in ties(facts, policy):
         out.append(f"TIE: {', '.join(group)} have exactly equal efficiency; the request text must decide.")
-    return "\n".join(out)
+    return out
+
+
+def case_file(store: DataStore, facts: CaseFacts) -> str:
+    """The first message of a case: request, brief, scopes with their records, related records, ads, defaults."""
+    ad_ids: set[str] = set()
+    delivery_ids: set[str] = set()
+    sections = [
+        _request_section(store, facts.request),
+        _scopes_section(store, facts, ad_ids, delivery_ids),
+        _related_section(store, facts.request, ad_ids, delivery_ids),
+        ["## Ads (open media with view_creative)"] + [_ad_line(store, a) for a in sorted(ad_ids)],
+        _defaults_section(facts),
+    ]
+    return "\n\n".join("\n".join(s) for s in sections if s)

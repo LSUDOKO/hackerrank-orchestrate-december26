@@ -1,12 +1,12 @@
 """The per-case agent loop: read, investigate, write a policy, pass the gate.
 
-1. The model gets the case file and four read-only tools.
+1. The model gets the case file, three read-only tools and `submit_plan`.
 2. It looks at creatives, reads records and tries policies until it can submit.
 3. `submit_plan` runs the gate: code builds the allocations from the policy and
    checks them, its IDs, the comparisons and the citations. Problems go back to the
-   model, at most MAX_GATE_ROUNDS times.
-4. If the model never submits a usable plan, the default policy's plan is written,
-   so every case gets a valid row.
+   model, at most MAX_GATE_ROUNDS times; a submission still failing after that is rejected.
+4. A rejected submission, a row that fails validation, or no submission at all gives
+   the default policy's plan, so every case gets a valid row.
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from . import llm
 from .answer import build_row, validate_row
 from .context import case_file
 from .evidence import SourceIndex
-from .facts import build_case_facts
-from .planner import Plan, Policy, greedy_plan, money, ties
+from .facts import CaseFacts, build_case_facts
+from .planner import EPS, Plan, Policy, greedy_plan, money, ties
 from .store import DataStore
 from .tools import (TOOLS, as_text, get_records, policy_problems, run_policy, to_policy,
                     unquoted_exclusions, view_creative)
@@ -28,6 +28,8 @@ from .tools import (TOOLS, as_text, get_records, policy_problems, run_policy, to
 PROMPT = (Path(__file__).resolve().parent.parent / "prompts" / "system.md").read_text(encoding="utf-8")
 MAX_TURNS = 24
 MAX_GATE_ROUNDS = 2
+MAX_SUBMIT_ERRORS = 3  # submit_plan raising in code this often means retrying will not help
+NUDGE = "Call submit_plan with your final answer."
 
 
 @dataclass
@@ -50,7 +52,7 @@ def finish_comparisons(raw: list[dict], unallocated: float) -> list[dict]:
         if c.get("price_per_arm_usd") is not None:
             cost = len(c["arms"]) * c["price_per_arm_usd"] + (c.get("one_time_fees_usd") or 0)
             item |= {"estimated_cost_usd": money(cost), "available_for_test_usd": money(unallocated),
-                     "fits_budget": cost <= unallocated + 1e-6}
+                     "fits_budget": cost <= unallocated + EPS}
         if c.get("result_needed_by") and c.get("result_ready_by"):
             item |= {"result_ready_by": c["result_ready_by"], "result_needed_by": c["result_needed_by"],
                      "fits_deadline": c["result_ready_by"] <= c["result_needed_by"]}
@@ -59,7 +61,7 @@ def finish_comparisons(raw: list[dict], unallocated: float) -> list[dict]:
     return out
 
 
-def gate(store: DataStore, index: SourceIndex, facts, sub: dict) -> tuple[list[str], Policy, Plan]:
+def gate(store: DataStore, index: SourceIndex, facts: CaseFacts, sub: dict) -> tuple[list[str], Policy, Plan]:
     """Hard checks on a submission. Returns (problems, policy, plan)."""
     problems = policy_problems(facts, store, sub["policy"]) + unquoted_exclusions(store, facts, sub["policy"])
     policy = to_policy(sub["policy"])
@@ -97,7 +99,7 @@ def gate(store: DataStore, index: SourceIndex, facts, sub: dict) -> tuple[list[s
     return problems, policy, plan
 
 
-def _scrub(content):
+def _scrub(content: object) -> object:
     """Trace copy of message content without base64 image data."""
     if isinstance(content, list):
         return [_scrub(c) for c in content]
@@ -108,77 +110,120 @@ def _scrub(content):
     return content
 
 
-def run_case(store: DataStore, index: SourceIndex, row: dict) -> CaseResult:
-    facts = build_case_facts(store, row)
+@dataclass
+class Session:
+    """State of one case's conversation with the model."""
+    store: DataStore
+    index: SourceIndex
+    facts: CaseFacts
+    trace: dict
+    gate_rounds: int = 0
+    accepted: tuple[dict, Policy, Plan] | None = None
+    rejected: bool = False  # still failing the gate after MAX_GATE_ROUNDS
+
+    def submit_errors(self) -> int:
+        return sum(e.startswith("submit_plan") for e in self.trace.get("tool_errors", []))
+
+
+def _submit(session: Session, args: dict) -> str:
+    """Gate a submission: send problems back while rounds remain; after that, reject for the fallback."""
+    problems, policy, plan = gate(session.store, session.index, session.facts, args)
+    session.trace["gate"].append({"problems": problems, "allocations": plan.allocations})
+    if not problems:
+        session.accepted = (args, policy, plan)
+        return as_text({"accepted": True, "allocations": plan.allocations, "unallocated_usd": plan.unallocated})
+    if session.gate_rounds < MAX_GATE_ROUNDS:
+        session.gate_rounds += 1
+        return as_text({"accepted": False, "problems": problems, "allocations": plan.allocations,
+                        "unallocated_usd": plan.unallocated})
+    session.rejected = True
+    return as_text({"accepted": False, "problems": problems, "final": "the default plan will be used"})
+
+
+def _run_tool(session: Session, name: str, args: dict) -> str | list:
+    """Execute one tool call; every tool but submit_plan only reads."""
+    store, facts = session.store, session.facts
+    if name == "view_creative":
+        return view_creative(store, args["ad_id"], args.get("seconds"))
+    if name == "get_records":
+        return as_text(get_records(store, facts, args["ids"]))
+    if name == "try_policy":
+        return as_text(run_policy(facts, store, args["policy"]))
+    if name == "submit_plan":
+        return _submit(session, args)
+    return f"Unknown tool {name}"
+
+
+def _tool_results(session: Session, calls: list) -> list[dict]:
+    results = []
+    for call in calls:
+        try:
+            out = _run_tool(session, call.name, call.input)
+        except Exception as exc:  # a bad tool input must not kill the case: report it to the model
+            out = f"Tool error: {type(exc).__name__}: {exc}"
+            session.trace.setdefault("tool_errors", []).append(f"{call.name}: {out}")
+        results.append({"type": "tool_result", "tool_use_id": call.id,
+                        "content": out if isinstance(out, list) else [{"type": "text", "text": out}]})
+    return results
+
+
+def _converse(session: Session) -> None:
+    """The tool loop: at most MAX_TURNS model turns, ending on an accepted or rejected submission."""
     system = [{"type": "text", "text": PROMPT, "cache_control": {"type": "ephemeral"}}]
-    messages: list[dict] = [{"role": "user", "content": [{"type": "text", "text": case_file(store, facts)}]}]
-    trace = {"case_id": facts.request.case_id, "model": llm.MODEL, "started": time.time(), "turns": [], "gate": []}
-    gate_rounds = 0
-    accepted = None
+    messages: list[dict] = [{"role": "user", "content": [
+        {"type": "text", "text": case_file(session.store, session.facts)}]}]
     for _ in range(MAX_TURNS):
         messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
         response = llm.call(system, messages, TOOLS)
         messages[-1]["content"][-1].pop("cache_control", None)
         content = [b.model_dump(exclude_none=True) for b in response.content]
         messages.append({"role": "assistant", "content": content})
-        trace["turns"].append({"stop_reason": response.stop_reason,
-                               "content": [c for c in _scrub(content) if c.get("type") != "thinking"]})
+        session.trace["turns"].append({"stop_reason": response.stop_reason,
+                                       "content": [c for c in _scrub(content) if c.get("type") != "thinking"]})
         if response.stop_reason in ("refusal", "max_tokens"):
-            break
+            return
         calls = [b for b in response.content if b.type == "tool_use"]
         if not calls:
-            messages.append({"role": "user", "content": [{"type": "text", "text": "Call submit_plan with your final answer."}]})
+            messages.append({"role": "user", "content": [{"type": "text", "text": NUDGE}]})
             continue
-        results = []
-        for call in calls:
-            args = call.input
-            try:
-                if call.name == "view_creative":
-                    out = view_creative(store, args["ad_id"], args.get("seconds"))
-                elif call.name == "get_records":
-                    out = as_text(get_records(store, facts, args["ids"]))
-                elif call.name == "try_policy":
-                    out = as_text(run_policy(facts, store, args["policy"]))
-                elif call.name == "submit_plan":
-                    problems, policy, plan = gate(store, index, facts, args)
-                    trace["gate"].append({"problems": problems, "allocations": plan.allocations})
-                    if problems and gate_rounds < MAX_GATE_ROUNDS:
-                        gate_rounds += 1
-                        out = as_text({"accepted": False, "problems": problems, "allocations": plan.allocations,
-                                       "unallocated_usd": plan.unallocated})
-                    else:
-                        accepted = (args, policy, plan)
-                        out = as_text({"accepted": True, "allocations": plan.allocations,
-                                       "unallocated_usd": plan.unallocated})
-                else:
-                    out = f"Unknown tool {call.name}"
-            except Exception as exc:  # a bad tool input must not kill the case
-                out = f"Tool error: {type(exc).__name__}: {exc}"
-                trace.setdefault("tool_errors", []).append(f"{call.name}: {out}")
-            results.append({"type": "tool_result", "tool_use_id": call.id,
-                            "content": out if isinstance(out, list) else [{"type": "text", "text": out}]})
-        messages.append({"role": "user", "content": results})
-        if accepted:
-            break
-        if sum(e.startswith("submit_plan") for e in trace.get("tool_errors", [])) >= 3:
-            break  # the submission keeps failing in code: stop paying for turns and use the fallback
-    trace["finished"] = time.time()
-    if accepted:
-        args, policy, plan = accepted
-        written = {"creative_recommendations": args["creative_recommendations"],
-                   "comparisons": finish_comparisons(args["comparisons"], plan.unallocated),
-                   "extra_evidence": args["extra_evidence"], "rationale": args["rationale"]}
-        trace["submission"] = args
-        result_row, dropped = build_row(store, index, facts, policy, plan, written)
-        trace["dropped_evidence"] = dropped
-        trace["validation"] = validate_row(result_row, facts, policy)
-        return CaseResult(result_row, "agent", trace)
+        messages.append({"role": "user", "content": _tool_results(session, calls)})
+        if session.accepted or session.rejected or session.submit_errors() >= MAX_SUBMIT_ERRORS:
+            return
+
+
+def _agent_row(session: Session) -> CaseResult | None:
+    """The row built from an accepted submission, or None when it fails validation."""
+    args, policy, plan = session.accepted
+    written = {"creative_recommendations": args["creative_recommendations"],
+               "comparisons": finish_comparisons(args["comparisons"], plan.unallocated),
+               "extra_evidence": args["extra_evidence"], "rationale": args["rationale"]}
+    session.trace["submission"] = args
+    row, dropped = build_row(session.store, session.index, session.facts, policy, plan, written)
+    session.trace["dropped_evidence"] = dropped
+    session.trace["validation"] = validate_row(row, session.facts, policy)
+    return None if session.trace["validation"] else CaseResult(row, "agent", session.trace)
+
+
+def _fallback_row(session: Session, reason: str) -> CaseResult:
+    """The default rules' plan: valid for every case, with no written recommendations."""
     policy = Policy()
-    plan = greedy_plan(facts, policy)
-    result_row, _ = build_row(store, index, facts, policy, plan)
-    trace["validation"] = validate_row(result_row, facts, policy)
-    trace["fallback_reason"] = "no accepted submission"
-    return CaseResult(result_row, "fallback", trace)
+    plan = greedy_plan(session.facts, policy)
+    row, _ = build_row(session.store, session.index, session.facts, policy, plan)
+    session.trace["fallback_validation"] = validate_row(row, session.facts, policy)
+    session.trace["fallback_reason"] = reason
+    return CaseResult(row, "fallback", session.trace)
+
+
+def run_case(store: DataStore, index: SourceIndex, row: dict) -> CaseResult:
+    facts = build_case_facts(store, row)
+    trace = {"case_id": facts.request.case_id, "model": llm.MODEL, "started": time.time(), "turns": [], "gate": []}
+    session = Session(store, index, facts, trace)
+    _converse(session)
+    trace["finished"] = time.time()
+    if session.accepted:
+        result = _agent_row(session)
+        return result or _fallback_row(session, "accepted plan failed row validation")
+    return _fallback_row(session, "submission rejected by the gate" if session.rejected else "no accepted submission")
 
 
 def save_trace(directory: Path, result: CaseResult) -> None:

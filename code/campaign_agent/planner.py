@@ -155,7 +155,7 @@ def block_reason(facts: CaseFacts, pair: Pair, policy: Policy) -> str | None:
     return None
 
 
-def rank_key(req: Request, pair: Pair, policy: Policy):
+def rank_key(req: Request, pair: Pair, policy: Policy) -> tuple[float, int, str, str]:
     # Best efficiency first; ties go to more confirmed outcomes, then stable IDs.
     return (-efficiency(req, pair, policy), -(pair.outcomes or 0), pair.scope_id, pair.ad_id)
 
@@ -189,7 +189,7 @@ def money(x: float) -> float:
     return int(x) if abs(x - round(x)) < EPS else x
 
 
-class Ledger:
+class Room:
     """Room left under the budget, each scope cap and each shared cap."""
 
     def __init__(self, facts: CaseFacts, policy: Policy, budget: float):
@@ -222,7 +222,7 @@ def greedy_plan(facts: CaseFacts, policy: Policy | None = None, budget: float | 
     policy = policy or Policy()
     if policy.options:
         return options_plan(facts, policy, budget)
-    ledger = Ledger(facts, policy, facts.request.budget if budget is None else budget)
+    ledger = Room(facts, policy, facts.request.budget if budget is None else budget)
     allocations, steps = [], []
     for pair in ranked_candidates(facts, policy):
         if ledger.budget <= EPS:
@@ -257,7 +257,7 @@ def evaluate_options(facts: CaseFacts, policy: Policy, chosen: list[Option], bud
     for o in chosen:
         if labels & set(o.conflicts):
             return f"{o.label} conflicts with {sorted(labels & set(o.conflicts))}"
-    ledger = Ledger(facts, policy, budget)
+    ledger = Room(facts, policy, budget)
     outcomes, value, usd, sec_num, sec_den = 0, 0.0, 0.0, 0, 0
     for o in chosen:
         for leg in o.legs:

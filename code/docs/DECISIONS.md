@@ -95,7 +95,7 @@ primary and secondary values the facts layer computes (37/37 cases).
 - **Measured.** The core alone recovers 600 of 645 gold refs on the samples. The rest are
   extras of those kinds.
 
-## D9. The two policy tools are not strict (agent default, pending user)
+## D9. The two policy tools are not strict (agent default, user agreed on 2026-12-12)
 
 Chose non-strict schemas for `try_policy` and `submit_plan` over strict schemas, because strict tools allow at most 16 nullable or union-typed parameters per request, and the policy schema has 28. `view_creative` and `get_records` stay strict.
 
@@ -103,13 +103,13 @@ Chose non-strict schemas for `try_policy` and `submit_plan` over strict schemas,
 - A submission that raises in code three times ends the loop, and that case gets the fallback plan.
 - **Measured.** The API rejected the strict version with a 400 (28 > 16). Since the change, 47 sample and held-out cases have run, with no malformed policy reaching the planner.
 
-## D10. Hypotheticals never move money (agent default, pending user)
+## D10. Hypotheticals never move money (agent default, user agreed on 2026-12-12)
 
 Chose to fund on today's evidence and to report what-ifs in the rationale, over letting a stress test exclude an ad. What-ifs include "one more failure", "if the pending result cleared" and "if one order were reversed".
 
 - **Measured.** case_28: the model had excluded every ad because a second substitution would break the limit, which left $177 unallocated against a worked plan of $154. With this rule the result matches. Samples went from 36/37 to 36/37, with case_28 fixed and case_04 newly varying.
 
-## D11. Exclusions must quote their rule (agent default, pending user)
+## D11. Exclusions must quote their rule (agent default, user agreed on 2026-12-12)
 
 Chose to make each ad exclusion carry a `quote` that appears word for word in one of these, over trusting the model's paraphrase:
 
@@ -128,3 +128,22 @@ The gate rejects an unquoted exclusion, and the prompt says that words naming th
 Scored requests have no answer key, so the expected plans for one case per hard family live in `evaluation/cases.md`. These were worked out from the data and the request.
 
 - **Measured.** 10/10 match. One table entry was wrong (case_59's unallocated amount) and was fixed against the budget, not the agent.
+
+## D13. A submission that still fails the gate is rejected (agent decision under the user's delegation)
+
+The user asked for the best solution and left the design choices to the agent. Chose to reject a submission that still has gate problems after `MAX_GATE_ROUNDS` rounds, and to write the default plan for it, over accepting it with its problems recorded. A row that fails `validate_row` also gets the default plan. The default plan is always valid.
+
+- **Measured.** In the final scored run, no case ended with gate problems and no row failed validation (0 of 500 traces), so the change does not alter `output.csv`.
+- A code audit against earlier winning entries flagged the old behaviour as a robustness gap.
+
+## D14. The evaluator reads the trace (agent decision under the user's delegation)
+
+Chose to add a fourth group of checks that reads what the agent did, over checking the written row alone. The checks are these:
+
+- a creative described by a visual detail or a timestamp was opened with `view_creative`;
+- every exclusion still quotes its rule, re-checked independently of the gate;
+- every test price per arm, or the arms' total, appears as a dollar amount in the case's evidence.
+
+The report also tabulates tool use across cases.
+
+- **Measured.** On the scored run, all 500 cases pass. 20 of 20 priced test proposals are grounded: case_433 takes $14 per arm from a quoted "$28 total" for two arms.

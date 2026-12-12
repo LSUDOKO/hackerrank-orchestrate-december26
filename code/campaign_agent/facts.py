@@ -14,11 +14,12 @@ Cutoff rules (see docs/DECISIONS.md):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .store import DataStore
 
 CONFIRMED, PENDING, UNAVAILABLE = "confirmed", "pending", "unavailable"
+RATE_EPS = 1e-9  # a rate exactly at the limit passes; guards float noise in the percentage
 
 
 def _num(value: str | None) -> float | None:
@@ -72,7 +73,7 @@ class Request:
         )
 
     def passes(self, rate: float) -> bool:
-        return rate <= self.limit + 1e-9 if self.operator == "<=" else rate >= self.limit - 1e-9
+        return rate <= self.limit + RATE_EPS if self.operator == "<=" else rate >= self.limit - RATE_EPS
 
 
 @dataclass
@@ -86,15 +87,12 @@ class Pair:
     outcomes: int | None
     outcome_status: str
     outcome_report_ids: list[str]
-    outcome_settles_on: str | None
     sec_num: int | None
     sec_den: int | None
     sec_status: str
     sec_report_ids: list[str]
     sec_settles_on: str | None
-    sec_window_days: int | None
     limit_row: dict | None
-    all_limit_rows: list[dict] = field(default_factory=list)
 
     @property
     def sec_rate(self) -> float | None:
@@ -120,29 +118,26 @@ class CaseFacts:
         return next((p for p in self.pairs if p.ad_id == ad_id and p.scope_id == scope_id), None)
 
 
-def _pool_outcomes(reports: list[dict | None]) -> tuple[int | None, str, list[str], str | None]:
+def _pool_outcomes(reports: list[dict | None]) -> tuple[int | None, str, list[str]]:
     if not reports or any(r is None for r in reports):
-        ids = [r["report_id"] for r in reports if r]
-        return None, UNAVAILABLE, ids, None
+        return None, UNAVAILABLE, [r["report_id"] for r in reports if r]
     ids = [r["report_id"] for r in reports]
-    pending = [r for r in reports if r["count"] is None]
-    if pending:
-        return None, PENDING, ids, max((r["settles_on"] or "") for r in pending) or None
-    return sum(r["count"] for r in reports), CONFIRMED, ids, None
+    if any(r["count"] is None for r in reports):
+        return None, PENDING, ids
+    return sum(r["count"] for r in reports), CONFIRMED, ids
 
 
-def _pool_secondary(reports: list[dict | None]):
+def _pool_secondary(reports: list[dict | None]) -> tuple[int | None, int | None, str, list[str], str | None]:
     if not reports or any(r is None for r in reports):
-        return None, None, UNAVAILABLE, [r["report_id"] for r in reports if r], None, None
+        return None, None, UNAVAILABLE, [r["report_id"] for r in reports if r], None
     ids = [r["report_id"] for r in reports]
-    window = reports[0]["window_days"]
     pending = [r for r in reports if r["numerator"] is None]
     if pending:
-        return None, None, PENDING, ids, max((r["settles_on"] or "") for r in pending) or None, window
+        return None, None, PENDING, ids, max((r["settles_on"] or "") for r in pending) or None
     num = sum(r["numerator"] for r in reports)
     den = sum(r["denominator"] for r in reports)
     status = CONFIRMED if den else UNAVAILABLE
-    return num, den, status, ids, None, window
+    return num, den, status, ids, None
 
 
 def build_case_facts(store: DataStore, row: dict) -> CaseFacts:
@@ -168,15 +163,15 @@ def build_case_facts(store: DataStore, row: dict) -> CaseFacts:
                          if s["metric"] == req.secondary_metric], req.as_of)
                 for d in dels
             ]
-            outcomes, o_status, o_ids, o_settle = _pool_outcomes(outs)
-            num, den, s_status, s_ids, s_settle, window = _pool_secondary(secs)
+            outcomes, o_status, o_ids = _pool_outcomes(outs)
+            num, den, s_status, s_ids, s_settle = _pool_secondary(secs)
             ad_limits = [r for r in limits if r["ad_id"] == ad_id]
             pairs.append(Pair(
                 ad_id=ad_id, scope_id=sid, delivery_ids=[d["delivery_id"] for d in dels],
                 spend=round(sum(d["spend_usd"] for d in dels), 2),
                 outcomes=outcomes, outcome_status=o_status, outcome_report_ids=o_ids,
-                outcome_settles_on=o_settle, sec_num=num, sec_den=den, sec_status=s_status,
-                sec_report_ids=s_ids, sec_settles_on=s_settle, sec_window_days=window,
-                limit_row=applicable_limit(ad_limits, req.as_of), all_limit_rows=ad_limits,
+                sec_num=num, sec_den=den, sec_status=s_status,
+                sec_report_ids=s_ids, sec_settles_on=s_settle,
+                limit_row=applicable_limit(ad_limits, req.as_of),
             ))
     return CaseFacts(request=req, scopes=scopes, pairs=pairs)

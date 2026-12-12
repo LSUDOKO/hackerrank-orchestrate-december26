@@ -20,7 +20,7 @@ COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_me
            "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 
 
-def dumps(value) -> str:
+def dumps(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 

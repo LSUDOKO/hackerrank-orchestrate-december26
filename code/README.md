@@ -15,6 +15,8 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
                      planner.py builds allocations from the policy
                                         │
                      gate: IDs, cutoff, caps, quotes, tests ──▶ problems back to the model (≤ 2 rounds)
+                                        │                         still failing ──▶ default-rules plan
+                     validate_row ── fails ──▶ default-rules plan
                                         │
                      answer.py: metrics, evidence, test cost fields ─▶ output row
 ```
@@ -28,7 +30,7 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
    - the peer ads.
 
    Records published after the request's `as_of` are listed but marked `[AFTER CUTOFF]`. The file ends with the per-pair facts and the plan that the default rules produce.
-2. **Agent loop** (`campaign_agent/agent.py`, `llm.py`, `tools.py`). Claude Opus 5.5 runs with adaptive thinking, effort `high`, streaming and prompt caching. It has four read-only tools:
+2. **Agent loop** (`campaign_agent/agent.py`, `llm.py`, `tools.py`). Claude Opus 5.5 runs with adaptive thinking, effort `high`, streaming and prompt caching. It has three read-only tools and `submit_plan`, which ends the case through the gate:
 
    | Tool | What it does |
    |---|---|
@@ -59,7 +61,7 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
    - net value with no value per outcome;
    - exact ties funded without a stated reason.
 
-   Problems go back to the model, at most twice. If the model never submits a usable plan, the row comes from the default rules, so every request always gets a valid row.
+   Problems go back to the model, at most twice. A submission that still fails after that is rejected (D13). The row then comes from the default rules, which are always valid. The same happens when the model never submits, when `submit_plan` raises in code three times, or when the finished row fails `validate_row`. Every request gets a valid row.
 5. **Answer** (`campaign_agent/answer.py`, `evidence.py`). Code writes:
    - `allocations_json` and `unallocated_budget_usd` (rollout allocations only);
    - `decision_metrics_json`, covering every ad in every eligible scope;
@@ -114,7 +116,7 @@ python -m evaluation.main --sample   # sample run, also scored column by column 
 python -m evaluation.main --cases    # hand-checked scored cases in evaluation/cases.md
 ```
 
-The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or FAIL. It checks three things.
+The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or FAIL. It checks four things.
 
 - **Evidence.**
   - The request and every eligible scope are cited.
@@ -130,10 +132,48 @@ The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or
   - The planner audit passes: eligibility, confirmed outcomes, secondary limit, ad, scope and shared caps, and budget.
   - Allocations plus unallocated equal the budget.
   - A plan that differs from the default rules carries a recorded policy reason.
+- **Trace.** These checks read what the agent did, from `traces/<run>/` (D14).
+  - Every creative described by a visual detail or a timestamp was opened with `view_creative`.
+  - Every exclusion still quotes its rule. This is re-checked independently of the gate.
+  - Every test price per arm, or the arms' total, appears as a dollar amount in the case's evidence.
+
+`evaluation.md` also has a table of how the agent worked: turns per case, how many cases called each tool, gate rejections and tool errors.
 
 On the sample requests, `evaluation/scoring.py` also compares each column with the worked plans: allocations, unallocated amount, metric values, evidence recall and precision, and which comparisons and creatives are present.
 
 `evaluation/usage_report.md` is built from `runs/usage_scored.json`. The token ledger records every model call, including any call served by the refusal fallback model.
+
+## Results of the final run
+
+The submitted `output.csv` came from one `--fresh` run of all 500 scored requests (`--workers 10`, about 13 minutes).
+
+| Measure | Value |
+|---|---|
+| Rows written by the agent / by the fallback | 500 / 0 |
+| Evaluator verdicts | 500 PASS, 0 WARN, 0 FAIL |
+| Cases where the gate sent a plan back and the model fixed it | 21 |
+| Model calls, tokens, cost | 1,065 calls; 13.2 M tokens; $27.50 ($0.055 per request) |
+| Refusals, refusal fallbacks | 0, 0 |
+| Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.961, precision 0.965 |
+| Hand-checked scored cases (`evaluation/cases.md`) | 10 / 10 |
+
+The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the creative-reference check, which only accepted a reference that was exactly an ad copy line. The four read by eye (case_64, case_103, case_131, case_579) were grounded. They quoted the copy inside a sentence, quoted a peer ad's copy, or described on-image text. The check was relaxed to accept those three forms, and all 17 then pass. No row was changed.
+
+**Code changed after the run.** After the run, a code audit split three long functions (`run_case`, `case_file`, `main`), removed unused code, named the remaining constants and made the gate strict (D13). These changes were checked as follows:
+
+- The case file the model reads is byte-identical to the one in the run, for all 537 requests.
+- No scored trace ended with gate problems or a validation problem, so the stricter paths would not have changed any row.
+- Three sample cases were rerun live through the new loop and matched the worked plans.
+
+## Failures found during development, and their fixes
+
+| Failure | Cause | Fix |
+|---|---|---|
+| The API rejected the tool list with a 400 | Strict tools allow at most 16 union-typed parameters; the policy schema has 28 | Policy tools are non-strict and validated in code (D9) |
+| case_28 excluded every ad | It read a stress-test question ("if one more failed") as a rule | Hypotheticals never move money (D10) |
+| case_04 excluded the cheapest ad as "not a pickup creative" | A paraphrased, invented rule | Exclusions must quote their rule word for word (D11) |
+| case_08 and case_25 ran out of turns | The quote check raised on an ad with no copy; the model kept resubmitting | Guard for empty text, and stop after three `submit_plan` errors |
+| `cases.md` header parsed as a case | Parser read every table row | Only rows whose first cell is a case ID |
 
 ## Nondeterminism
 

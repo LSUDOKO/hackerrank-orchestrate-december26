@@ -19,23 +19,25 @@ from pathlib import Path
 from campaign_agent.evidence import SourceIndex
 from campaign_agent.facts import build_case_facts
 from campaign_agent.llm import PRICES, ModelUsage
+from campaign_agent.planner import Policy
 from campaign_agent.store import DataStore
 from campaign_agent.tools import to_policy
 
-from .checks import decision_checks, evidence_checks, reasoning_checks, verdict
+from .checks import decision_checks, evidence_checks, reasoning_checks, tool_calls, trace_checks, verdict
 from .scoring import compare, summarize
 
 HERE = Path(__file__).resolve().parent
 CODE = HERE.parent
 
 
-def load_policy(trace_dir: Path, case_id: str):
+def load_trace(trace_dir: Path, case_id: str) -> dict:
     path = trace_dir / f"{case_id}.json"
-    if not path.exists():
-        return None, "no trace"
-    trace = json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"source": "no trace"}
+
+
+def policy_of(trace: dict) -> Policy | None:
     sub = trace.get("submission")
-    return (to_policy(sub["policy"]) if sub else None), trace.get("source", "?")
+    return to_policy(sub["policy"]) if sub else None
 
 
 def evaluate(store: DataStore, rows: list[dict], trace_dir: Path) -> list[dict]:
@@ -44,15 +46,41 @@ def evaluate(store: DataStore, rows: list[dict], trace_dir: Path) -> list[dict]:
     results = []
     for row in rows:
         facts = build_case_facts(store, requests[row["case_id"]])
-        policy, source = load_policy(trace_dir, row["case_id"])
+        trace = load_trace(trace_dir, row["case_id"])
         groups = {
             "evidence": evidence_checks(store, index, facts, row),
             "reasoning": reasoning_checks(store, facts, row, float(row["unallocated_budget_usd"])),
-            "decision": decision_checks(facts, row, policy),
+            "decision": decision_checks(facts, row, policy_of(trace)),
+            "trace": trace_checks(store, facts, row, trace),
         }
-        results.append({"case_id": row["case_id"], "source": source, "groups": groups,
-                        "verdict": verdict([f for g in groups.values() for f in g])})
+        results.append({"case_id": row["case_id"], "source": trace.get("source", "?"), "groups": groups,
+                        "behaviour": behaviour(trace), "verdict": verdict([f for g in groups.values() for f in g])})
     return results
+
+
+def behaviour(trace: dict) -> dict:
+    """How the agent reached its answer: model turns, tool calls by name, gate rounds that found problems."""
+    names = Counter(c["name"] for c in tool_calls(trace))
+    return {"turns": len(trace.get("turns", [])), "tools": names,
+            "rejected": sum(bool(g["problems"]) for g in trace.get("gate", [])),
+            "tool_errors": len(trace.get("tool_errors", []))}
+
+
+def behaviour_markdown(results: list[dict]) -> list[str]:
+    n = len(results)
+    seen = [r["behaviour"] for r in results]
+    tools = ("view_creative", "get_records", "try_policy", "submit_plan")
+    lines = ["## How the agent worked", "",
+             "Read from the saved traces. A gate rejection is a `submit_plan` the code sent back with problems.", "",
+             "| Measure | Value |", "|---|---|",
+             f"| Model turns per case (mean) | {sum(b['turns'] for b in seen) / n:.2f} |"]
+    for t in tools:
+        used = sum(b["tools"][t] > 0 for b in seen)
+        lines.append(f"| Cases that called `{t}` | {used} ({used / n:.0%}), {sum(b['tools'][t] for b in seen)} calls |")
+    rejected = sum(b["rejected"] > 0 for b in seen)
+    lines += [f"| Cases with at least one gate rejection, then fixed | {rejected} |",
+              f"| Tool errors returned to the model | {sum(b['tool_errors'] for b in seen)} |", ""]
+    return lines
 
 
 def evaluation_markdown(results: list[dict], gold_scores: dict | None) -> str:
@@ -64,17 +92,21 @@ def evaluation_markdown(results: list[dict], gold_scores: dict | None) -> str:
         f"{len(results)} cases: {counts['PASS']} PASS, {counts['WARN']} WARN, {counts['FAIL']} FAIL. "
         f"Rows written by the agent: {sources.get('agent', 0)}; by the deterministic fallback: {sources.get('fallback', 0)}.",
         "",
-        "Each case is checked in three groups. **Evidence**: the request and every eligible scope are cited, and no "
+        "Each case is checked in four groups. **Evidence**: the request and every eligible scope are cited, and no "
         "citation is unknown or published after the cutoff. **Reasoning**: each metric's spend and outcomes are "
         "recomputed from the raw tables; creative references are a copy line, a timestamp or an image detail with a "
         "source record; analyzed tests exist; proposed tests vary one element, have a decision rule, and their cost "
         "and fit fields agree with the unallocated budget. **Decision**: the allocations pass the planner's audit "
         "(eligibility, confirmed outcomes, secondary limit, ad, scope and shared caps, budget), add up with the "
-        "unallocated amount, and differ from the default rules only when the policy records why.",
+        "unallocated amount, and differ from the default rules only when the policy records why. **Trace**: every "
+        "creative described by a visual detail or timestamp was opened with `view_creative`, every exclusion still "
+        "quotes its rule from the request, brief, limit reasons or ad copy, and every test price per arm (or the "
+        "arms' total) is stated as a dollar amount in the case's evidence.",
         "",
         "PASS means no finding, WARN means only warnings, FAIL means at least one hard error.",
         "",
     ]
+    lines += behaviour_markdown(results)
     if gold_scores:
         lines += ["## Against the worked sample plans", "", "| Column check | Score |", "|---|---|"]
         lines += [f"| {k} | {v:.3f} |" for k, v in summarize(gold_scores).items()]
@@ -107,8 +139,8 @@ def usage_markdown(usage_path: Path, requests: int) -> str:
     lines = [
         "# Token usage and cost",
         "",
-        f"Run that produced the submitted `output.csv`: {requests} requests, {seconds / 3600:.1f} hours of wall time "
-        "summed over resumed segments. Provider: Anthropic (Claude API, Python SDK). Prices are list prices in USD per "
+        f"Run that produced the submitted `output.csv`: {requests} requests, {seconds / 60:.0f} minutes of wall time "
+        "(summed over segments if the run was resumed). Provider: Anthropic (Claude API, Python SDK). Prices are list prices in USD per "
         "million tokens: input, output, cache write (5-minute), cache read.",
         "",
         "Input tokens below count all prompt tokens: uncached input, cache writes and cache reads.",

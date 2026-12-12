@@ -20,6 +20,10 @@ MODEL = "claude-opus-5-5"
 EFFORT = "high"
 MAX_TOKENS = 32000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+SDK_MAX_RETRIES = 6  # the SDK's own retries on 429/5xx, with its backoff
+REQUEST_TIMEOUT_S = 900  # a long adaptive-thinking turn can take minutes
+EXTRA_ATTEMPTS = 4  # our retries on top, for connection drops mid-stream
+BACKOFF_S = 20  # seconds, multiplied by the attempt number
 
 # USD per million tokens: input, output, cache write (5 min), cache read.
 PRICES = {
@@ -39,7 +43,8 @@ class ModelUsage:
     cache_read: int = 0
 
     def cost(self, model: str) -> float:
-        p_in, p_out, p_w, p_r = PRICES.get(model, PRICES[MODEL])
+        """List-price cost; a model missing from PRICES raises, so the report never shows a guessed price."""
+        p_in, p_out, p_w, p_r = PRICES[model]
         return (self.input * p_in + self.output * p_out + self.cache_write * p_w + self.cache_read * p_r) / 1e6
 
 
@@ -50,7 +55,7 @@ class Ledger:
     fallbacks: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, model: str, usage, count_call: bool = True) -> None:
+    def add(self, model: str, usage: object, count_call: bool = True) -> None:
         with self.lock:
             u = self.by_model.setdefault(model, ModelUsage())
             u.calls += int(count_call)
@@ -59,7 +64,7 @@ class Ledger:
             u.cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
             u.cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
 
-    def record(self, response) -> None:
+    def record(self, response: object) -> None:
         usage = response.usage
         iterations = [it for it in (getattr(usage, "iterations", None) or []) if it.type in ("message", "fallback_message")]
         if iterations:
@@ -86,13 +91,13 @@ _CLIENT: anthropic.Anthropic | None = None
 def client() -> anthropic.Anthropic:
     global _CLIENT
     if _CLIENT is None:
-        _CLIENT = anthropic.Anthropic(max_retries=6, timeout=900)
+        _CLIENT = anthropic.Anthropic(max_retries=SDK_MAX_RETRIES, timeout=REQUEST_TIMEOUT_S)
     return _CLIENT
 
 
-def call(system: list[dict], messages: list[dict], tools: list[dict], effort: str = EFFORT):
+def call(system: list[dict], messages: list[dict], tools: list[dict], effort: str = EFFORT) -> object:
     """One streamed model turn with refusal fallback; returns the final message."""
-    for attempt in range(4):
+    for attempt in range(1, EXTRA_ATTEMPTS + 1):
         try:
             with client().beta.messages.stream(
                 model=MODEL,
@@ -110,7 +115,7 @@ def call(system: list[dict], messages: list[dict], tools: list[dict], effort: st
             LEDGER.record(response)
             return response
         except (anthropic.APIConnectionError, anthropic.InternalServerError, anthropic.RateLimitError):
-            if attempt == 3:
+            if attempt == EXTRA_ATTEMPTS:
                 raise
-            time.sleep(20 * (attempt + 1))
-    raise RuntimeError("unreachable")
+            time.sleep(BACKOFF_S * attempt)
+    raise AssertionError("the loop returns or raises")

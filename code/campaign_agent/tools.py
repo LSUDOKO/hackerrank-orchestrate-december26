@@ -1,7 +1,8 @@
 """Tool schemas the model sees, and the code that answers them.
 
-All tools are read-only over the dataset. `try_policy` and `submit_plan` run the
-deterministic planner on the model's policy; the model never writes an allocation.
+`view_creative`, `get_records` and `try_policy` only read the dataset. `submit_plan` ends
+the case through the gate in agent.py. `try_policy` and `submit_plan` run the deterministic
+planner on the model's policy; the model never writes an allocation.
 """
 from __future__ import annotations
 
@@ -10,6 +11,9 @@ import json
 from .facts import CaseFacts
 from .media import creative_blocks
 from .planner import GroupCap, Leg, Option, Policy, check_allocations, greedy_plan, ties
+
+MAX_RECORD_IDS = 40  # per get_records call; keeps one tool result small
+MIN_QUOTE_CHARS = 8  # an exclusion quote must be a phrase, not a word
 from .store import DataStore
 
 NUM_OR_NULL = {"type": ["number", "null"]}
@@ -128,7 +132,7 @@ def policy_problems(facts: CaseFacts, store: DataStore, raw: dict) -> list[str]:
     ads = {p.ad_id for p in facts.pairs}
     problems = []
 
-    def check(ad: str | None, scope: str | None, where: str):
+    def check(ad: str | None, scope: str | None, where: str) -> None:
         if ad and ad not in ads and ad not in store.ads:
             problems.append(f"{where}: unknown ad {ad}")
         if scope and scope not in scopes:
@@ -166,7 +170,7 @@ def unquoted_exclusions(store: DataStore, facts: CaseFacts, raw: dict) -> list[s
         if not e.get("ad_id"):
             continue
         quote = _norm(e.get("quote") or "")
-        if len(quote) < 8 or quote not in haystack:
+        if len(quote) < MIN_QUOTE_CHARS or quote not in haystack:
             problems.append(f"exclusion of {e['ad_id']}: quote {e.get('quote')!r} is not found word for word in the "
                             "request, brief, limit reasons or ad copy. Quote the rule exactly, or drop the exclusion.")
     return problems
@@ -192,7 +196,7 @@ def get_records(store: DataStore, facts: CaseFacts, ids: list[str]) -> list[dict
               "video-segment_": ("video_segment_metrics", "segment_report_id", "reported_on"),
               "scope_": ("case_scopes", "scope_id", None), "ad_": ("ads", "ad_id", None)}
     out = []
-    for rid in ids[:40]:
+    for rid in ids[:MAX_RECORD_IDS]:
         prefix = next((p for p in tables if rid.startswith(p)), None)
         if not prefix:
             out.append({"id": rid, "error": "unknown ID prefix"})
@@ -220,5 +224,5 @@ def view_creative(store: DataStore, ad_id: str, seconds: list[float] | None) -> 
     return [header] + creative_blocks(path, seconds)
 
 
-def as_text(value) -> str:
+def as_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
