@@ -12,3 +12,4 @@ __pycache__/
 code/.cache/
 code/traces/
 code/runs/
+.cache/

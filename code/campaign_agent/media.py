@@ -3,7 +3,7 @@
 Images are scaled down to 768 px on the long side. Videos become single frames at
 the requested timestamps (default: one per second), each labelled with its time so
 the model can cite an exact moment. ffmpeg does the decoding; results are cached in
-code/.cache/media so a rerun does not decode again.
+.cache/media at the repository root, so a rerun does not decode again.
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import hashlib
 import subprocess
 from pathlib import Path
 
-CACHE = Path(__file__).resolve().parent.parent / ".cache" / "media"
+# Kept at the repository root, outside code/, so frames cut from the dataset never land in code.zip.
+CACHE = Path(__file__).resolve().parents[2] / ".cache" / "media"
 MAX_FRAMES = 16
 
 

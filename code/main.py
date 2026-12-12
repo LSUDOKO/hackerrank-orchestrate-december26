@@ -56,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     trace_dir = HERE / "traces" / run
     out = args.out or (HERE / "runs" / "sample_output.csv" if args.sample else HERE.parent / "output.csv")
 
+    usage_path = HERE / "runs" / f"usage_{run}.json"
+    if args.fresh:
+        usage_path.unlink(missing_ok=True)  # the usage report describes one run only
+
     results: dict[str, dict] = {}
     todo = []
     for r in rows:
@@ -88,7 +92,6 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     write_csv(out, ordered)
     if not args.offline and todo:
-        usage_path = HERE / "runs" / f"usage_{run}.json"
         previous = json.loads(usage_path.read_text()) if usage_path.exists() else {"segments": []}
         previous["segments"].append({"requests": len(todo), "seconds": round(time.time() - started),
                                      "usage": llm.LEDGER.as_dict()})

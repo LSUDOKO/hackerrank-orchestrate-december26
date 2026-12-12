@@ -2,6 +2,7 @@
 
     python -m evaluation.main                 # scored run: ../output.csv + traces/scored
     python -m evaluation.main --sample        # sample run, also scored against the worked plans
+    python -m evaluation.main --cases         # hand-checked scored cases in cases.md (traces/heldout)
 
 Writes evaluation/evaluation.md (one verdict per case) and, from runs/usage_<run>.json,
 evaluation/usage_report.md. The sample run writes evaluation/sample_evaluation.md instead,
@@ -146,12 +147,40 @@ def usage_markdown(usage_path: Path, requests: int) -> str:
     return "\n".join(lines)
 
 
+def check_cases(store: DataStore, run: str) -> int:
+    """Compare saved rows with the hand-checked expectations in cases.md; returns the number of misses."""
+    misses = 0
+    for line in (HERE / "cases.md").read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 3 or not cells[0].removeprefix("case_").isdigit():
+            continue
+        case_id, expected, unallocated = cells[:3]
+        want = set() if expected == "none" else {
+            (pair.split("@")[0], pair.split("@")[1].split("=")[0], float(pair.split("=")[1]))
+            for pair in expected.split("; ")}
+        trace = CODE / "traces" / run / f"{case_id}.json"
+        if not trace.exists():
+            print(f"{case_id}: no saved row in traces/{run}")
+            misses += 1
+            continue
+        row = json.loads(trace.read_text(encoding="utf-8"))["row"]
+        got = {(a["ad_variant_id"], a["scope"]["scope_id"], float(a["allocation_usd"]))
+               for a in json.loads(row["allocations_json"])}
+        ok = got == want and abs(float(row["unallocated_budget_usd"]) - float(unallocated)) < 0.01
+        misses += not ok
+        print(f"{case_id}: {'match' if ok else 'MISS'}" + ("" if ok else f" got {sorted(got)}"))
+    return misses
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sample", action="store_true")
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--run")
+    ap.add_argument("--cases", action="store_true", help="check the hand-checked cases in cases.md only")
     args = ap.parse_args(argv)
+    if args.cases:
+        return check_cases(DataStore.load(CODE.parent / "dataset"), args.run or "heldout")
     run = args.run or ("sample" if args.sample else "scored")
     csv_path = args.csv or (CODE / "runs" / "sample_output.csv" if args.sample else CODE.parent / "output.csv")
     store = DataStore.load(CODE.parent / "dataset")

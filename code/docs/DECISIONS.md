@@ -94,3 +94,37 @@ primary and secondary values the facts layer computes (37/37 cases).
   on. The gate drops any id that does not exist or was not visible by the cutoff.
 - **Measured.** The core alone recovers 600 of 645 gold refs on the samples. The rest are
   extras of those kinds.
+
+## D9. The two policy tools are not strict (agent default, pending user)
+
+Chose non-strict schemas for `try_policy` and `submit_plan` over strict schemas, because strict tools allow at most 16 nullable or union-typed parameters per request, and the policy schema has 28. `view_creative` and `get_records` stay strict.
+
+- `to_policy()` and the gate validate the policy input instead.
+- A submission that raises in code three times ends the loop, and that case gets the fallback plan.
+- **Measured.** The API rejected the strict version with a 400 (28 > 16). Since the change, 47 sample and held-out cases have run, with no malformed policy reaching the planner.
+
+## D10. Hypotheticals never move money (agent default, pending user)
+
+Chose to fund on today's evidence and to report what-ifs in the rationale, over letting a stress test exclude an ad. What-ifs include "one more failure", "if the pending result cleared" and "if one order were reversed".
+
+- **Measured.** case_28: the model had excluded every ad because a second substitution would break the limit, which left $177 unallocated against a worked plan of $154. With this rule the result matches. Samples went from 36/37 to 36/37, with case_28 fixed and case_04 newly varying.
+
+## D11. Exclusions must quote their rule (agent default, pending user)
+
+Chose to make each ad exclusion carry a `quote` that appears word for word in one of these, over trusting the model's paraphrase:
+
+- the request;
+- the brief;
+- a limit row's reason;
+- the ad copy.
+
+The gate rejects an unquoted exclusion, and the prompt says that words naming the booking ("the pickup ad") are not a rule.
+
+- **Measured.** case_04: the model had excluded the cheapest ad as "not a pickup creative", which the gold plan funds. With the gate the samples are 37/37, with no fallback rows.
+- The held-out family cases 61 and 236, which need creative-based exclusions, still pass. Their quotes come from the request text.
+
+## D12. Hand-checked cases for the scored families
+
+Scored requests have no answer key, so the expected plans for one case per hard family live in `evaluation/cases.md`. These were worked out from the data and the request.
+
+- **Measured.** 10/10 match. One table entry was wrong (case_59's unallocated amount) and was fixed against the budget, not the agent.

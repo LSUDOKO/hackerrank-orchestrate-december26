@@ -1,0 +1,165 @@
+# Campaign budget agent
+
+For each marketing request, the agent decides where the remaining budget goes, what completed tests show, and which creative change or test to recommend. It writes one row of `output.csv` per request.
+
+## How it works
+
+The model reads; code computes.
+
+```
+request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
+                                        │  view_creative · get_records · try_policy
+                                        ▼
+                                   submit_plan(policy, written parts)
+                                        │
+                     planner.py builds allocations from the policy
+                                        │
+                     gate: IDs, cutoff, caps, quotes, tests ──▶ problems back to the model (≤ 2 rounds)
+                                        │
+                     answer.py: metrics, evidence, test cost fields ─▶ output row
+```
+
+1. **Case file** (`campaign_agent/context.py`). The agent reads the following, rendered as text:
+   - the request and the campaign brief;
+   - every case scope, with its deliveries and their outcome, secondary, A/B and video-segment reports;
+   - every ad-limit row, tagged *in force*, *superseded* or *not yet effective*;
+   - the ads;
+   - any record the question names;
+   - the peer ads.
+
+   Records published after the request's `as_of` are listed but marked `[AFTER CUTOFF]`. The file ends with the per-pair facts and the plan that the default rules produce.
+2. **Agent loop** (`campaign_agent/agent.py`, `llm.py`, `tools.py`). Claude Opus 5.5 runs with adaptive thinking, effort `high`, streaming and prompt caching. It has four read-only tools:
+
+   | Tool | What it does |
+   |---|---|
+   | `view_creative` | Shows an image, or video frames at chosen seconds, each labelled with its timestamp (`media.py`, ffmpeg). |
+   | `get_records` | Returns raw rows by ID. |
+   | `try_policy` | Shows the plan a policy produces. |
+   | `submit_plan` | Submits the answer. |
+
+   The model never writes an allocation. It writes a **policy**:
+   - exclusions, each quoting the rule word for word;
+   - shared caps;
+   - per-ad unit values for net value;
+   - cap overrides;
+   - minimum outcomes;
+   - whole booking options with their conflicts.
+
+   It also writes the creative recommendations, the comparisons, extra citations and the rationale.
+3. **Planner** (`campaign_agent/planner.py`, `facts.py`). Code turns the policy into allocations.
+   - **Ranking.** It ranks fundable pairs by the objective: cost per outcome, net value per dollar, or outcomes per dollar.
+   - **Greedy fill.** It funds the best pair first, up to the smallest of its ad cap in force, its scope room, its shared-cap room and the budget left. It then continues down the ranking.
+   - **Booking options.** Whole options are solved exactly, over every allowed combination.
+   - **Fundable.** A pair needs a confirmed qualifying outcome and a settled secondary rate that meets the limit, both visible by the cutoff.
+4. **Gate** (`agent.py: gate`). It re-checks the submission:
+   - unknown IDs;
+   - exclusions whose quote is not in the request, brief, limit reasons or ad copy;
+   - analyzed tests that do not exist or were reported after the cutoff;
+   - citations after the cutoff;
+   - net value with no value per outcome;
+   - exact ties funded without a stated reason.
+
+   Problems go back to the model, at most twice. If the model never submits a usable plan, the row comes from the default rules, so every request always gets a valid row.
+5. **Answer** (`campaign_agent/answer.py`, `evidence.py`). Code writes:
+   - `allocations_json` and `unallocated_budget_usd` (rollout allocations only);
+   - `decision_metrics_json`, covering every ad in every eligible scope;
+   - the core of `evidence_refs_json`: the request, eligible scopes, outcome and secondary reports, limits in force and funded deliveries, plus the model's extra citations after a visibility check;
+   - the test cost fields.
+
+## How the agent uses comparisons
+
+- **Analyzed.** When the request relies on a finished A/B test, the agent reads its rows: the assignment method, what changed, and what was held fixed. It reports:
+  - each arm's primary result and secondary rate;
+  - which arm meets the limit;
+  - what is still pending;
+  - whether the test isolates one change. If two elements changed at once, the lift is not credited to either.
+
+  Only tests reported by the cutoff are allowed.
+- **Proposed.** When the request asks for a follow-up test or a creative edit, the agent proposes a test with:
+  - arms that vary one element;
+  - what is held fixed;
+  - a decision rule that names the primary result that would trigger a switch, and the secondary limit that must still hold.
+
+  When the request prices the arms or gives a date, code fills in the rest. `estimated_cost_usd` is arms × price per arm plus fees. `available_for_test_usd` is the budget left after the rollout allocations. `fits_budget` is set from those two. `fits_deadline` is set from the date the result would settle and the date it is needed by.
+- **Not used for money.** Comparisons explain and plan; they never move rollout money. What-if questions ("if one more return", "if the pending result cleared") are answered in the rationale. The allocation stays on today's evidence.
+
+## Setup
+
+Python 3.11 or later and `ffmpeg` (used for video frames).
+
+```bash
+cd code
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+ant auth login        # or: export ANTHROPIC_API_KEY=...   (see .env.example)
+```
+
+## Run
+
+```bash
+python main.py                 # all 500 scored requests -> ../output.csv, traces in traces/scored/
+python main.py --sample        # the 37 sample requests  -> runs/sample_output.csv
+python main.py --offline       # no model: default rules only (valid output, lower quality)
+python main.py --cases case_82 case_293 --run try --out runs/try.csv
+```
+
+- **Resuming.** A run resumes from `traces/<run>/`. Pass `--fresh` to start over; this also resets the usage ledger, so the usage report covers one run.
+- **Parallelism.** `--workers` (default 6) sets how many requests run in parallel.
+
+## Evaluate
+
+```bash
+python -m evaluation.main            # scored run: evaluation/evaluation.md and evaluation/usage_report.md
+python -m evaluation.main --sample   # sample run, also scored column by column against the worked plans
+python -m evaluation.main --cases    # hand-checked scored cases in evaluation/cases.md
+```
+
+The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or FAIL. It checks three things.
+
+- **Evidence.**
+  - The request and every eligible scope are cited.
+  - No citation is unknown or published after the cutoff.
+- **Reasoning.**
+  - Every metric's spend and outcomes are recomputed from the raw tables, by a path separate from `facts.py`.
+  - Each creative reference is a copy line, a timestamp or an image detail, with a source record.
+  - Analyzed tests exist.
+  - Each proposed test varies one element and has a decision rule.
+  - Each test's cost and fit fields agree with the unallocated budget.
+  - A request that prices a test arm gets a priced test.
+- **Decision.**
+  - The planner audit passes: eligibility, confirmed outcomes, secondary limit, ad, scope and shared caps, and budget.
+  - Allocations plus unallocated equal the budget.
+  - A plan that differs from the default rules carries a recorded policy reason.
+
+On the sample requests, `evaluation/scoring.py` also compares each column with the worked plans: allocations, unallocated amount, metric values, evidence recall and precision, and which comparisons and creatives are present.
+
+`evaluation/usage_report.md` is built from `runs/usage_scored.json`. The token ledger records every model call, including any call served by the refusal fallback model.
+
+## Nondeterminism
+
+- **Model output varies between runs.** Claude does not take a temperature on this model, and adaptive thinking varies from run to run.
+  - Allocations vary only through the policy: which exclusions, caps, values and options the model reads from the text. The numbers are always computed by code.
+  - In development, the full sample set gave 36/37, then 37/37 on reruns. The variance was in one request each time; see `docs/DECISIONS.md` D10 and D11.
+  - Wording of rationales, comparisons and creatives changes from run to run.
+- **Resumed runs.** A resumed run keeps the rows already saved in `traces/`. A `--fresh` run can differ in those rows.
+- **Fallback rows.** Rows from the fallback or offline path are deterministic.
+- **Refusal fallback.** If the main model declines a request, the API re-runs it on a fallback model ("server-side fallback", `fallbacks="default"`). The usage report counts such calls.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `main.py` | CLI: runs the agent, writes `output.csv`, traces and the usage ledger |
+| `campaign_agent/store.py` | Read-only index of the SQLite tables, briefs and media paths |
+| `campaign_agent/facts.py` | Evidence visible at the cutoff: latest snapshots, limits in force, per-pair totals |
+| `campaign_agent/planner.py` | Policy, ranking, greedy fill, exact booking options, allocation audit |
+| `campaign_agent/context.py` | The case file the model reads |
+| `campaign_agent/tools.py` | Tool schemas and handlers; policy parsing; quote check |
+| `campaign_agent/agent.py` | Agent loop, gate, fallback, traces |
+| `campaign_agent/llm.py` | Claude client, retries, refusal fallback, token ledger and prices |
+| `campaign_agent/media.py` | Images and labelled video frames via ffmpeg |
+| `campaign_agent/evidence.py`, `answer.py` | Metrics, evidence references, CSV rows and validation |
+| `prompts/system.md` | System prompt |
+| `evaluation/` | Checks, sample scoring, hand-checked cases, reports |
+| `docs/DECISIONS.md`, `docs/CONSTANTS.md` | Design decisions with measurements; every constant and its origin |
+| `traces/scored/` | One JSON trace per scored request: tool calls, gate rounds, submission, final row (images omitted) |
