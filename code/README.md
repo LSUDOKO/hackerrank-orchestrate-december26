@@ -183,6 +183,11 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
   - Allocations vary only through the policy: which exclusions, caps, values and options the model reads from the text. The numbers are always computed by code.
   - In development, the full sample set gave 36/37, then 37/37 on reruns. The variance was in one request each time; see `docs/DECISIONS.md` D10 and D11.
   - Wording of rationales, comparisons and creatives changes from run to run.
+- **Measured on the scored set.** After submission prep, a second, independent `--fresh` run of all 500 scored requests (1,087 calls, $27.83, not included in the totals above; it is kept outside `code/`) was compared with `output.csv`:
+  - allocations, unallocated budget and every decision metric agree on 500 of 500 rows;
+  - the evidence-ref sets are identical on 349 rows, and no rationale is word-for-word the same;
+  - comparisons or creative recommendations differ on 6 rows. Four (case_41, case_47, case_166, case_539) ask "what can we claim and where could we repeat it?", and one run added a proposed follow-up test with a creative recommendation where the other gave the analyzed test alone. In case_219 only the submitted run proposed the follow-up test the question asks about; in case_642 only the submitted run wrote the analyzed comparison.
+  - The 32 "where could we repeat it" requests have no sample. The statement asks for a proposed test "when more evidence would change the decision", which these questions do not clearly say. 27 to 29 of the 32 rows in each run give the analyzed test alone. This field is the least stable part of the output.
 - **Resumed runs.** A resumed run keeps the rows already saved in `traces/`. A `--fresh` run can differ in those rows.
 - **Fallback rows.** Rows from the fallback or offline path are deterministic.
 - **Refusal fallback.** If the main model declines a request, the API re-runs it on a fallback model ("server-side fallback", `fallbacks="default"`). The usage report counts such calls.

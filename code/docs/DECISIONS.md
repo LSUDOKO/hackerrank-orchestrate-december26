@@ -155,3 +155,12 @@ Chose to ignore outcome snapshots whose measurement definition begins "Operation
 - **Found by** a review of twin requests. case_164 and case_323 share their question text. Their metrics showed ad_01 at 27 outcomes and $4.14, from the export, while the rationale used the signed counts: 23 for case_164, and 13 for case_323, from a signed review.
 - **Why the checks missed it.** The evaluator's independent recomputation made the same "latest snapshot" assumption. It now also skips operational exports, and before the rerun it flagged both rows as WARN.
 - **Scope.** Two of the 2,282 outcome snapshots are operational exports. The change alters the case file of exactly these two requests (checked over all 537). Both were rerun through the agent. Allocations did not change; the ad_01 metrics are now 23 and $4.86, and 13 and $8.60. The run is now 500 PASS, and the samples still score 1.000 on allocations and metrics.
+
+## D16. A second full run measures stability; no row is swapped in from it (agent decision under the user's delegation)
+
+Chose to keep `output.csv` exactly as the submitted run wrote it, over rerunning or swapping in the rows where a second run answered differently. Picking among stochastic answers row by row would be patching the file by another route.
+
+- **Measured.** An independent `--fresh` run of all 500 scored requests agrees with `output.csv` on allocations, unallocated budget and metrics for 500 of 500 rows. Comparisons or creative recommendations differ on 6 rows (README, Nondeterminism).
+- **Not changed: the "where could we repeat it" family.** 32 scored requests, none in the sample. The closest sample, case_32, proposes a follow-up test only because its question says "specify a follow-up". The statement asks for one "when more evidence would change the decision". Both runs give the analyzed test alone on most of the 32. A prompt rule and a full rerun could make this uniform; it was left as a known instability rather than tuned without an answer key.
+- **Not changed: evidence refs.** The worked plans cite deliveries for 17 of 211 unfunded ad-scope pairs. No property tested (rank, block reason, being named in the rationale, beating the funded ad) separates those 17, so `core_refs` still cites the deliveries of funded pairs only.
+- **Packaging.** `code/.cache/` (570 decoded frames from an earlier layout) was deleted; the media cache lives at the repository root, and the zip command excludes `.cache/`.
