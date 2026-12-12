@@ -22,6 +22,7 @@ TIMESTAMP = re.compile(r"(\d{1,2}):(\d{2}(?:\.\d+)?)")
 PLAYBACK_QUESTION = re.compile(r"playback|\bplayed\b|served window|video segment|segment (metric|engagement)|portion", re.I)
 TIME_BOUND = re.compile(r"\d+(\.\d+)?\s*(s|sec|seconds)\b|\d{1,2}:\d{2}")
 DOLLARS = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)")
+PERCENT = re.compile(r"(\d+(?:\.\d+)?)%")
 
 
 def _cell(row: dict, col: str) -> list[dict]:
@@ -149,8 +150,14 @@ def tool_calls(trace: dict) -> list[dict]:
 
 def trace_checks(store: DataStore, facts: CaseFacts, row: dict, trace: dict) -> list[Finding]:
     """What the agent did: it opened every creative it describes visually, every exclusion still quotes
-    its rule, and every test price it used is stated in the case's evidence."""
+    its rule, every test price it used is stated in the case's evidence, and a comparable peer extract's
+    engagement target rate reaches the rationale (D17)."""
     out: list[Finding] = []
+    text = case_file(store, facts)
+    for line in (x for x in text.splitlines() if "comparable for engagement" in x):
+        target = round(float(PERCENT.findall(line)[0]), 1)  # the extract's own rate comes first
+        if target not in {round(float(x), 1) for x in PERCENT.findall(row["rationale"])}:
+            out.append(("warn", f"a comparable peer extract's {target}% engagement target is missing from the rationale"))
     viewed = {c["input"].get("ad_id") for c in tool_calls(trace) if c["name"] == "view_creative"}
     for cr in _cell(row, "creative_recommendations_json"):
         ad = cr.get("ad_variant_id")
@@ -160,7 +167,7 @@ def trace_checks(store: DataStore, facts: CaseFacts, row: dict, trace: dict) -> 
     if not sub:
         return out
     out += [("fail", f"exclusion: {p}") for p in unquoted_exclusions(store, facts, sub["policy"])]
-    stated = {float(x.replace(",", "")) for x in DOLLARS.findall(case_file(store, facts))}
+    stated = {float(x.replace(",", "")) for x in DOLLARS.findall(text)}
     for c in sub.get("comparisons") or []:
         price = c.get("price_per_arm_usd")
         if price is None:
