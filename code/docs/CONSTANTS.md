@@ -17,6 +17,7 @@ Every fixed number in the code, where it lives, and where it came from.
 | `MAX_RECORD_IDS` | 40 | `campaign_agent/tools.py` | IDs read per `get_records` call; keeps one tool result small. |
 | `MIN_QUOTE_CHARS` | 8 | `campaign_agent/tools.py` | An exclusion quote must be a phrase, not a single word (D11). |
 | `RATE_EPS` | 1e-9 | `campaign_agent/facts.py` | A secondary rate exactly at the limit passes; guards float noise in the percentage. |
+| `OPERATIONAL_EXPORT` | "Operational dashboard export" | `campaign_agent/facts.py` | Measurement-definition prefix of outcome snapshots that count raw submissions; they are never used as confirmed outcomes (D15). |
 | `EPS` | 1e-6 | `campaign_agent/planner.py` | Money comparisons below a millionth of a dollar count as equal. |
 | `MAX_FRAMES` | 16 | `campaign_agent/media.py` | Videos in the dataset run 12–30 s; one frame per second covers a 15 s clip. |
 | `IMAGE_LONG_SIDE` | 768 px | `campaign_agent/media.py` | Enough to read on-image text; the source images are 1080×1920. |

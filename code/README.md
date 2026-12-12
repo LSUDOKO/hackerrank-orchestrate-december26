@@ -122,12 +122,13 @@ The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or
   - The request and every eligible scope are cited.
   - No citation is unknown or published after the cutoff.
 - **Reasoning.**
-  - Every metric's spend and outcomes are recomputed from the raw tables, by a path separate from `facts.py`.
+  - Every metric's spend and outcomes are recomputed from the raw tables, by a path separate from `facts.py`. Operational dashboard exports are not counted (D15).
   - Each creative reference is a copy line, a timestamp or an image detail, with a source record.
   - Analyzed tests exist.
   - Each proposed test varies one element and has a decision rule.
   - Each test's cost and fit fields agree with the unallocated budget.
   - A request that prices a test arm gets a priced test.
+  - A request that depends on which portion of a video played gets the window's bounds (11 scored requests).
 - **Decision.**
   - The planner audit passes: eligibility, confirmed outcomes, secondary limit, ad, scope and shared caps, and budget.
   - Allocations plus unallocated equal the budget.
@@ -145,19 +146,19 @@ On the sample requests, `evaluation/scoring.py` also compares each column with t
 
 ## Results of the final run
 
-The submitted `output.csv` came from one `--fresh` run of all 500 scored requests (`--workers 10`, about 13 minutes).
+The submitted `output.csv` came from one `--fresh` run of all 500 scored requests (`--workers 10`, about 13 minutes). Two requests, case_164 and case_323, were then rerun through the agent after the fix in D15; the run resumed from `traces/` for the other 498.
 
 | Measure | Value |
 |---|---|
 | Rows written by the agent / by the fallback | 500 / 0 |
 | Evaluator verdicts | 500 PASS, 0 WARN, 0 FAIL |
 | Cases where the gate sent a plan back and the model fixed it | 21 |
-| Model calls, tokens, cost | 1,065 calls; 13.2 M tokens; $27.50 ($0.055 per request) |
+| Model calls, tokens, cost | 1,070 calls; 13.3 M tokens; $27.66 ($0.055 per request), both segments |
 | Refusals, refusal fallbacks | 0, 0 |
 | Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.961, precision 0.965 |
 | Hand-checked scored cases (`evaluation/cases.md`) | 10 / 10 |
 
-The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the creative-reference check, which only accepted a reference that was exactly an ad copy line. The four read by eye (case_64, case_103, case_131, case_579) were grounded. They quoted the copy inside a sentence, quoted a peer ad's copy, or described on-image text. The check was relaxed to accept those three forms, and all 17 then pass. No row was changed.
+The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the creative-reference check, which only accepted a reference that was exactly an ad copy line. All 17 were then read by eye against the ad copy and the images. Every one was grounded: it quoted the copy inside a sentence, quoted a peer ad's copy (checked word for word), or described on-image text that is in the image. The check was relaxed to accept those three forms. No row was changed for this.
 
 **Code changed after the run.** After the run, a code audit split three long functions (`run_case`, `case_file`, `main`), removed unused code, named the remaining constants and made the gate strict (D13). These changes were checked as follows:
 
@@ -174,6 +175,7 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 | case_04 excluded the cheapest ad as "not a pickup creative" | A paraphrased, invented rule | Exclusions must quote their rule word for word (D11) |
 | case_08 and case_25 ran out of turns | The quote check raised on an ad with no copy; the model kept resubmitting | Guard for empty text, and stop after three `submit_plan` errors |
 | `cases.md` header parsed as a case | Parser read every table row | Only rows whose first cell is a case ID |
+| case_164 and case_323 reported 27 outcomes for ad_01; the signed counts were 23 and 13 | The latest snapshot by date was an operational dashboard export, and the evaluator made the same assumption | Operational exports are never confirmed counts, in both paths; the two cases were rerun (D15) |
 
 ## Nondeterminism
 

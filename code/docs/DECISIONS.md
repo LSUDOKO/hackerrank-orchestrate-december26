@@ -107,7 +107,7 @@ Chose non-strict schemas for `try_policy` and `submit_plan` over strict schemas,
 
 Chose to fund on today's evidence and to report what-ifs in the rationale, over letting a stress test exclude an ad. What-ifs include "one more failure", "if the pending result cleared" and "if one order were reversed".
 
-- **Measured.** case_28: the model had excluded every ad because a second substitution would break the limit, which left $177 unallocated against a worked plan of $154. With this rule the result matches. Samples went from 36/37 to 36/37, with case_28 fixed and case_04 newly varying.
+- **Measured.** case_28: the model had excluded every ad because a second substitution would break the limit, which left $177 unallocated against a worked plan of $154. With this rule the result matches. The samples stayed at 36/37 allocations: case_28 was fixed, and case_04 became the one wrong case. D11 fixed case_04.
 
 ## D11. Exclusions must quote their rule (agent default, user agreed on 2026-12-12)
 
@@ -147,3 +147,11 @@ Chose to add a fourth group of checks that reads what the agent did, over checki
 The report also tabulates tool use across cases.
 
 - **Measured.** On the scored run, all 500 cases pass. 20 of 20 priced test proposals are grounded: case_433 takes $14 per arm from a quoted "$28 total" for two arms.
+
+## D15. An operational dashboard export is not a confirmed count (agent decision under the user's delegation)
+
+Chose to ignore outcome snapshots whose measurement definition begins "Operational dashboard export", over taking the latest snapshot by date. The requests say such an export "can help explain demand". It counts raw submissions, including repeat households and pending checks, and only fulfillment-confirmed outcomes count.
+
+- **Found by** a review of twin requests. case_164 and case_323 share their question text. Their metrics showed ad_01 at 27 outcomes and $4.14, from the export, while the rationale used the signed counts: 23 for case_164, and 13 for case_323, from a signed review.
+- **Why the checks missed it.** The evaluator's independent recomputation made the same "latest snapshot" assumption. It now also skips operational exports, and before the rerun it flagged both rows as WARN.
+- **Scope.** Two of the 2,282 outcome snapshots are operational exports. The change alters the case file of exactly these two requests (checked over all 537). Both were rerun through the agent. Allocations did not change; the ad_01 metrics are now 23 and $4.86, and 13 and $8.60. The run is now 500 PASS, and the samples still score 1.000 on allocations and metrics.

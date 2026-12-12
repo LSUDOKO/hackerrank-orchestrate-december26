@@ -19,6 +19,8 @@ from campaign_agent.tools import unquoted_exclusions
 
 Finding = tuple[str, str]
 TIMESTAMP = re.compile(r"(\d{1,2}):(\d{2}(?:\.\d+)?)")
+PLAYBACK_QUESTION = re.compile(r"playback|\bplayed\b|served window|video segment|segment (metric|engagement)|portion", re.I)
+TIME_BOUND = re.compile(r"\d+(\.\d+)?\s*(s|sec|seconds)\b|\d{1,2}:\d{2}")
 DOLLARS = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)")
 
 
@@ -51,7 +53,8 @@ def raw_pair_totals(store: DataStore, scope_id: str, ad_id: str, as_of: str) -> 
     total = 0
     for d in deliveries:
         reports = [o for o in store.tables["outcome_reports"]
-                   if o["delivery_id"] == d["delivery_id"] and o["stage"] == "outcome" and o["reported_on"] <= as_of]
+                   if o["delivery_id"] == d["delivery_id"] and o["stage"] == "outcome" and o["reported_on"] <= as_of
+                   and "operational" not in (o.get("measurement_definition") or "").lower()]
         if not reports:
             return spend, None
         latest = max(reports, key=lambda o: (o["reported_on"], o["report_id"]))
@@ -114,6 +117,9 @@ def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated:
     priced = re.search(r"\$\d+[^.]*\b(per|each|an?)\s+arm|per-arm", question)
     if priced and not any("estimated_cost_usd" in c for c in _cell(row, "comparisons_json")):
         out.append(("warn", "the request prices a test arm but no proposed test carries cost fields"))
+    written = row["creative_recommendations_json"] + row["comparisons_json"] + row["rationale"]
+    if PLAYBACK_QUESTION.search(question) and not TIME_BOUND.search(written):
+        out.append(("warn", "the request depends on which portion played but no window bounds are given"))
     return out
 
 

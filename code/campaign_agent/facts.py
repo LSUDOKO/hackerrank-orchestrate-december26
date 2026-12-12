@@ -20,11 +20,17 @@ from .store import DataStore
 
 CONFIRMED, PENDING, UNAVAILABLE = "confirmed", "pending", "unavailable"
 RATE_EPS = 1e-9  # a rate exactly at the limit passes; guards float noise in the percentage
+OPERATIONAL_EXPORT = "Operational dashboard export"  # requests say it "can help explain demand"; it is not a confirmed count
 
 
 def _num(value: str | None) -> float | None:
     value = (value or "").strip()
     return float(value) if value else None
+
+
+def _confirms_outcomes(report: dict) -> bool:
+    """False for an operational dashboard export: it counts raw submissions, not fulfilled outcomes."""
+    return not (report.get("measurement_definition") or "").startswith(OPERATIONAL_EXPORT)
 
 
 def _latest(rows: list[dict], as_of: str) -> dict | None:
@@ -155,7 +161,7 @@ def build_case_facts(store: DataStore, row: dict) -> CaseFacts:
             dels.sort(key=lambda d: d["delivery_id"])
             outs = [
                 _latest([o for o in store.outcomes_by_delivery.get(d["delivery_id"], [])
-                         if o["event"] == req.success_event], req.as_of)
+                         if o["event"] == req.success_event and _confirms_outcomes(o)], req.as_of)
                 for d in dels
             ]
             secs = [

@@ -18,6 +18,8 @@ Each requirement in `problem_statement.md`, where it is implemented, and how it 
 | Test cost of both arms plus fees, against the budget left after the rollout | `agent.py: finish_comparisons` (`estimated_cost_usd`, `available_for_test_usd`, `fits_budget`) | `reasoning_checks` (fields agree); `trace_checks` (price stated in evidence) |
 | Result date including delivery and reporting time | `finish_comparisons` (`fits_deadline` from `result_ready_by` and `result_needed_by`) | Prompt rule only; see weakness 4 |
 | `unallocated_budget_usd` from the rollout alone | `planner.py: Plan.unallocated` | `decision_checks` |
+| Count each outcome once, after fulfillment confirms it | `facts.py: _confirms_outcomes` drops operational dashboard exports; `_latest` takes the newest signed snapshot by the cutoff | `raw_pair_totals` applies the same rule independently (D15) |
+| Include the window's bounds when the request depends on which portion played | `prompts/system.md`; `view_creative` labels frames with their timestamps | `reasoning_checks`: 11 of 11 such requests give bounds |
 | Peer ads as ideas; a benchmark only when comparable | `prompts/system.md` (peer rules); `context.py: _related_section` lists the campaign's peer ads | Not checked mechanically |
 | Language comparison checks copy language and audience language | `context.py: _scope_line` shows the audience `language`; the ad copy is in the case file | Not checked mechanically; case_388 and case_642 read correctly by eye |
 | Every `_json` cell is an array, `[]` when empty | `answer.py: build_row`, `validate_row` | `validate_row` failure gives the default-rules row (D13) |
