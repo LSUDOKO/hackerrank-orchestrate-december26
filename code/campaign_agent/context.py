@@ -1,0 +1,145 @@
+"""The case file the model reads: every record that bears on one request, as plain text.
+
+Records published after the cutoff are still listed (the model needs to know a later
+signed review or limit exists) but are marked AFTER CUTOFF so they are never used.
+IDs mentioned in the question (a reference delivery, a peer ad) are resolved too.
+"""
+from __future__ import annotations
+
+import re
+
+from .facts import CaseFacts, applicable_limit
+from .planner import Policy, block_reason, greedy_plan, primary_value, ties
+from .store import DataStore
+
+ID_PATTERN = re.compile(r"\b(?:delivery|ad|scope|ab-test|outcome-report|secondary-report|ad-limit|video-segment)_\d+\b")
+
+
+def _when(date: str | None, as_of: str) -> str:
+    return "" if date is None or date <= as_of else " [AFTER CUTOFF]"
+
+
+def _outcomes(store: DataStore, delivery_id: str, as_of: str) -> list[str]:
+    lines = []
+    for o in sorted(store.outcomes_by_delivery.get(delivery_id, []), key=lambda r: (r["reported_on"], r["report_id"])):
+        count = "PENDING" if o["count"] is None else o["count"]
+        settle = f" settles_on={o['settles_on']}" if o.get("settles_on") else ""
+        definition = f' — "{o["measurement_definition"]}"' if o.get("measurement_definition") else ""
+        lines.append(f"      {o['report_id']} event={o['event']} stage={o.get('stage', '')} count={count} "
+                     f"reported_on={o['reported_on']}{settle}{_when(o['reported_on'], as_of)}{definition}")
+    return lines
+
+
+def _secondaries(store: DataStore, delivery_id: str, as_of: str) -> list[str]:
+    lines = []
+    for s in sorted(store.secondaries_by_delivery.get(delivery_id, []), key=lambda r: (r["reported_on"], r["report_id"])):
+        num = "PENDING" if s["numerator"] is None else s["numerator"]
+        settle = f" settles_on={s['settles_on']}" if s.get("settles_on") else ""
+        lines.append(f"      {s['report_id']} metric={s['metric']} {num}/{s['denominator']} window={s['window_days']}d "
+                     f"reported_on={s['reported_on']}{settle}{_when(s['reported_on'], as_of)}")
+    return lines
+
+
+def _delivery_block(store: DataStore, delivery_id: str, as_of: str) -> list[str]:
+    d = store.deliveries[delivery_id]
+    lines = [f"    {delivery_id} ad={d['ad_id']} scope={d['scope_id']} date={d['delivery_date']}{_when(d['delivery_date'], as_of)} "
+             f"spend=${d['spend_usd']} impressions={d['impressions']} clicks={d['clicks']} "
+             f"interactions={d['interactions']} video_starts={d['video_starts']}"]
+    lines += _outcomes(store, delivery_id, as_of)
+    lines += _secondaries(store, delivery_id, as_of)
+    for ab in store.ab_by_delivery.get(delivery_id, []):
+        lines.append(f"      {ab['comparison_id']} {ab['arm_id']} reported_on={ab['reported_on']}{_when(ab['reported_on'], as_of)} "
+                     f"assignment: {ab['assignment_method']} | changed: {ab['changed_element']} | held fixed: {ab['held_fixed']}")
+    for seg in sorted(store.segments_by_delivery.get(delivery_id, []), key=lambda r: r["segment_start_ms"]):
+        lines.append(f"      {seg['segment_report_id']} {seg['segment_start_ms'] / 1000:g}s–{seg['segment_end_ms'] / 1000:g}s "
+                     f"playbacks {seg['playbacks_at_start']}→{seg['playbacks_at_end']} cta_clicks={seg['cta_clicks']} "
+                     f"reported_on={seg['reported_on']}{_when(seg['reported_on'], as_of)}")
+    return lines
+
+
+def _ad_line(store: DataStore, ad_id: str) -> str:
+    ad = store.ads.get(ad_id)
+    if not ad:
+        return f"  {ad_id}: (no ad record)"
+    media = ad["media_path"] or "none (text only)"
+    return (f"  {ad_id} [{ad['ad_source']}, {ad['brand']}] CTA={ad['cta']!r} media={media}\n"
+            f"    copy: {ad['ad_copy']!r}")
+
+
+def _scope_line(scope: dict) -> str:
+    keys = ("country", "region", "audience", "platform", "channel", "device", "os", "language", "age_band")
+    desc = ", ".join(f"{k}={scope.get(k)}" for k in keys if scope.get(k))
+    return desc
+
+
+def case_file(store: DataStore, facts: CaseFacts) -> str:
+    req = facts.request
+    as_of = req.as_of
+    out = [
+        f"# Request {req.case_id} (campaign {req.campaign_id})",
+        f"question: {req.question}",
+        f"as_of (evidence cutoff): {as_of}   decision_deadline: {req.decision_deadline}",
+        f"budget_usd: {req.budget:g}   objective: {req.objective}   success_event: {req.success_event}",
+        f"outcome_value_usd: {req.outcome_value}   incentive_cost_usd: {req.incentive_cost}",
+        f"secondary metric: {req.secondary_metric} {req.operator} {req.limit:g}%",
+        "",
+        "## Campaign brief",
+        store.briefs.get(req.campaign_id, "(no brief found)").strip(),
+        "",
+        "## Case scopes",
+    ]
+    ad_ids: set[str] = set()
+    delivery_ids: set[str] = set()
+    for scope in facts.scopes:
+        cap = scope["max_spend_usd"]
+        out.append(f"- {scope['scope_id']} eligible={bool(scope['eligible'])} scope_cap="
+                   f"{'none' if cap is None else f'${cap:g}'} | {_scope_line(scope)}")
+        for d in sorted(store.deliveries_by_scope.get(scope["scope_id"], []), key=lambda r: r["delivery_id"]):
+            out += _delivery_block(store, d["delivery_id"], as_of)
+            ad_ids.add(d["ad_id"])
+            delivery_ids.add(d["delivery_id"])
+        for lim in sorted(store.limits_by_scope.get(scope["scope_id"], []), key=lambda r: (r["ad_id"], r["effective_on"])):
+            in_force = applicable_limit([r for r in store.limits_by_scope[scope["scope_id"]] if r["ad_id"] == lim["ad_id"]], as_of)
+            tag = "IN FORCE" if in_force and in_force["limit_id"] == lim["limit_id"] else (
+                "not yet effective/published" if lim["effective_on"] > as_of or lim["reported_on"] > as_of else "superseded")
+            out.append(f"    {lim['limit_id']} ad={lim['ad_id']} max_spend=${lim['max_spend_usd']} "
+                       f"remaining_capacity={lim['remaining_capacity']} effective_on={lim['effective_on']} "
+                       f"reported_on={lim['reported_on']} [{tag}] — \"{lim['reason']}\"")
+    # IDs the question names that are not in the case scopes (reference deliveries, peer ads...).
+    named = sorted(set(ID_PATTERN.findall(req.question)))
+    extra = []
+    for sid in named:
+        if sid.startswith("delivery_") and sid in store.deliveries and sid not in delivery_ids:
+            d = store.deliveries[sid]
+            scope = store.scopes.get(d["scope_id"], {})
+            extra.append(f"- referenced {sid} in {d['scope_id']} ({_scope_line(scope)}), case={scope.get('case_id')}")
+            extra += _delivery_block(store, sid, as_of)
+            ad_ids.add(d["ad_id"])
+            delivery_ids.add(sid)
+        elif sid.startswith("ad_"):
+            ad_ids.add(sid)
+    peers = [a for a in store.peer_ads if a["campaign_id"] == req.campaign_id]
+    for peer in peers:
+        ad_ids.add(peer["ad_id"])
+        for d in store.deliveries_by_ad.get(peer["ad_id"], []):
+            if d["delivery_id"] not in delivery_ids:
+                scope = store.scopes.get(d["scope_id"], {})
+                extra.append(f"- peer delivery {d['delivery_id']} in {d['scope_id']} ({_scope_line(scope)})")
+                extra += _delivery_block(store, d["delivery_id"], as_of)
+                delivery_ids.add(d["delivery_id"])
+    if extra:
+        out += ["", "## Referenced and peer records"] + extra
+    out += ["", "## Ads (open media with view_creative)"] + [_ad_line(store, a) for a in sorted(ad_ids)]
+    out += ["", "## Code's per-pair facts at the cutoff (default rules)"]
+    policy = Policy()
+    for p in facts.pairs:
+        value = primary_value(req, p, policy)
+        out.append(f"- {p.ad_id}@{p.scope_id}: spend=${p.spend:g} outcomes={p.outcomes} ({p.outcome_status}) "
+                   f"{req.objective}={value} secondary={p.sec_num}/{p.sec_den}={p.sec_rate} ({p.sec_status}"
+                   f"{', expected ' + p.sec_settles_on if p.sec_settles_on else ''}) "
+                   f"ad_cap_in_force={p.ad_cap} | {block_reason(facts, p, policy) or 'fundable'}")
+    plan = greedy_plan(facts, policy)
+    out.append(f"Default plan: {plan.allocations} unallocated={plan.unallocated}")
+    for group in ties(facts, policy):
+        out.append(f"TIE: {', '.join(group)} have exactly equal efficiency; the request text must decide.")
+    return "\n".join(out)

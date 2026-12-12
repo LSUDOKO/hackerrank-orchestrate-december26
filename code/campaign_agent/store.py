@@ -111,6 +111,14 @@ class DataStore:
         return _group(self.tables["secondary_reports"], "delivery_id")
 
     @cached_property
+    def secondary_by_id(self) -> dict[str, dict]:
+        return {r["report_id"]: r for r in self.tables["secondary_reports"]}
+
+    @cached_property
+    def outcome_by_id(self) -> dict[str, dict]:
+        return {r["report_id"]: r for r in self.tables["outcome_reports"]}
+
+    @cached_property
     def limits_by_scope(self) -> dict[str, list[dict]]:
         return _group(self.tables["ad_limits"], "scope_id")
 

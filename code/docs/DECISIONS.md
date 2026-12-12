@@ -1,0 +1,96 @@
+# Decisions
+
+Each entry: what was chosen over what, why, the measurement behind it, and who decided.
+
+On 2026-12-12 the user delegated the three open design decisions to the agent ("go for your
+own choice and choose the one which is the best ... just best solution"). Entries marked
+**agent choice (delegated)** were made under that delegation.
+
+## D1. Architecture: model-written policy + deterministic planner + gate
+
+Chose a Claude agent with read-only data tools that writes a structured per-case *policy*.
+The planner computes allocations and metrics from that policy, and a gate audits the result.
+Rejected alternatives: rules only, and a model that writes the whole answer.
+
+- **Why.** The scored questions carry case-specific rules only in prose: shared caps,
+  signed unit values, fixed booking blocks, creative requirements in placement approvals.
+  Several cases are exact cost-per-outcome ties that only the text can settle. Rules alone
+  cannot read these. A model alone gets the arithmetic wrong.
+- **Measured.** The plain planner gets 37/37 sample allocations right. On scored cases with
+  text rules it is wrong without a policy: case_82 breaks a $110 shared cap, case_54 splits a
+  block that must stay whole, case_59 funds nothing, and case_61 and case_236 are ties
+  settled by ad ID.
+- **Who.** Agent choice (delegated).
+
+## D2. Provider and model: Anthropic `claude-opus-5-5`
+
+- **What.** Adaptive thinking with explicit `effort`, strict tool schemas, and server-side
+  refusal fallback (`fallbacks="default"`).
+- **Why.** It is the strongest generally available model that can read the media (images,
+  video frames). The user said cost and time do not matter.
+- **Auth.** Uses the existing Anthropic Console sign-in (`ant auth login`), so no API key
+  is stored.
+- **Who.** Agent choice (delegated).
+
+## D3. Thin evidence: abstain
+
+When no candidate clears the rules, the budget stays unallocated and the rationale says
+why. Rejected the alternative of funding the least-bad option.
+
+- **Why.** The problem statement tells us to respect the secondary limit and use only
+  evidence available at the cutoff. Sample case_13 (nothing funded) and case_34 ($0 scope)
+  show unallocated plans are expected answers.
+- **Who.** Agent choice (delegated).
+
+## D4. Evidence cutoff rules (from the statement and the samples)
+
+- A delivery counts only if `delivery_date <= as_of`.
+- An outcome or secondary report counts only if `reported_on <= as_of`, and the latest such
+  snapshot wins. A later "signed review replacing the cumulative snapshot" therefore
+  replaces the earlier count only once it is visible.
+- A report with `settles_on` set and a null count is *pending*.
+- An ad-limit row applies only if both `reported_on <= as_of` and `effective_on <= as_of`.
+  Among those, the latest `effective_on` wins.
+  - **Why.** Rows such as "Next release ... effective 10-11, reported 10-07" are published
+    before they take effect.
+  - **Measured.** These rules reproduce every sample allocation (37/37) and every sample
+    decision-metric value.
+- **Who.** Agent default, derived from the data.
+
+## D5. Greedy fill order
+
+Pairs are ranked by outcomes per observed dollar (net value per dollar for `net_value`).
+Each pair takes min(ad cap, scope room left, shared-cap room left, budget left). A scope can
+take a second ad after the first ad's cap binds.
+
+- **Measured.** Fixes sample case_16, case_26 and case_35, which a one-ad-per-scope
+  baseline missed. Score went from 34/37 to 37/37.
+
+## D6. Fixed booking options are solved exactly
+
+Blocks, full-budget reservations and bundles are bought whole or not at all. The planner
+tries every allowed combination: it respects conflicts, `max_options`, every cap, and the
+secondary limit (per option, or combined when the request says so). It keeps the best by the
+objective.
+
+- Projections use exact fractions before rounding down, because floating point puts 28.998
+  on the wrong side of a whole number.
+- **Measured.** On hand-written policies:
+  - case_54: ad_41 block $150 (11 projected against 7);
+  - case_59: ad_101 $135 (net 46.65 against 26.00);
+  - case_293: both standalone options, 20 orders at a combined uninstall rate of 4/40 = 10%,
+    against 17 for the bundle.
+
+## D7. Decision metrics list every pair in an eligible scope
+
+**Measured.** The samples list exactly these pairs, with the same spend, qualifying-outcome,
+primary and secondary values the facts layer computes (37/37 cases).
+
+## D8. Evidence refs: deterministic core plus model-cited extras
+
+- **Core.** The case, the eligible scopes, each eligible pair's outcome and secondary
+  reports, the ad limits in force, and the deliveries behind funded pairs.
+- **Extras.** The model adds the A/B tests, segments, ads and reference deliveries it relied
+  on. The gate drops any id that does not exist or was not visible by the cutoff.
+- **Measured.** The core alone recovers 600 of 645 gold refs on the samples. The rest are
+  extras of those kinds.

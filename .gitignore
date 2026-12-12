@@ -10,3 +10,5 @@ submission-stage/
 __pycache__/
 *.pyc
 code/.cache/
+code/traces/
+code/runs/
