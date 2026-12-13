@@ -35,42 +35,44 @@ Read from the saved traces. A gate rejection is a `submit_plan` the code sent ba
 
 ## Verdicts
 
-| case_id | Verdict | Findings |
-|---|---|---|
-| case_01 | PASS | allocations match from the worked plan. none |
-| case_02 | PASS | allocations match from the worked plan. none |
-| case_03 | PASS | allocations match from the worked plan. none |
-| case_04 | PASS | allocations match from the worked plan. none |
-| case_05 | PASS | allocations match from the worked plan. none |
-| case_06 | PASS | allocations match from the worked plan. none |
-| case_07 | PASS | allocations match from the worked plan. none |
-| case_08 | PASS | allocations match from the worked plan. none |
-| case_09 | PASS | allocations match from the worked plan. none |
-| case_10 | PASS | allocations match from the worked plan. none |
-| case_11 | PASS | allocations match from the worked plan. none |
-| case_12 | PASS | allocations match from the worked plan. none |
-| case_13 | PASS | allocations match from the worked plan. none |
-| case_14 | PASS | allocations match from the worked plan. none |
-| case_15 | PASS | allocations match from the worked plan. none |
-| case_16 | PASS | allocations match from the worked plan. none |
-| case_17 | PASS | allocations match from the worked plan. none |
-| case_18 | PASS | allocations match from the worked plan. none |
-| case_19 | PASS | allocations match from the worked plan. none |
-| case_20 | PASS | allocations match from the worked plan. none |
-| case_21 | PASS | allocations match from the worked plan. none |
-| case_22 | PASS | allocations match from the worked plan. none |
-| case_23 | PASS | allocations match from the worked plan. none |
-| case_24 | PASS | allocations match from the worked plan. none |
-| case_25 | PASS | allocations match from the worked plan. none |
-| case_26 | PASS | allocations match from the worked plan. none |
-| case_27 | PASS | allocations match from the worked plan. none |
-| case_28 | PASS | allocations match from the worked plan. none |
-| case_29 | PASS | allocations match from the worked plan. none |
-| case_30 | PASS | allocations match from the worked plan. none |
-| case_31 | PASS | allocations match from the worked plan. none |
-| case_32 | PASS | allocations match from the worked plan. none |
-| case_33 | PASS | allocations match from the worked plan. none |
-| case_34 | PASS | allocations match from the worked plan. none |
-| case_35 | PASS | allocations match from the worked plan. none |
-| case_636 | PASS | allocations match from the worked plan. none |
-| case_637 | PASS | allocations match from the worked plan. none |
+One overall verdict per case, then the verdict of each check group.
+
+| case_id | Verdict | Evidence | Reasoning | Decision | Trace | Findings |
+|---|---|---|---|---|---|---|
+| case_01 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_02 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_03 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_04 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_05 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_06 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_07 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_08 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_09 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_10 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_11 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_12 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_13 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_14 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_15 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_16 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_17 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_18 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_19 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_20 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_21 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_22 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_23 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_24 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_25 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_26 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_27 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_28 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_29 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_30 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_31 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_32 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_33 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_34 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_35 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_636 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |
+| case_637 | PASS | PASS | PASS | PASS | PASS | allocations match from the worked plan. none |

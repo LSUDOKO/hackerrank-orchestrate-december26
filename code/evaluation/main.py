@@ -111,14 +111,18 @@ def evaluation_markdown(results: list[dict], gold_scores: dict | None) -> str:
         lines += ["## Against the worked sample plans", "", "| Column check | Score |", "|---|---|"]
         lines += [f"| {k} | {v:.3f} |" for k, v in summarize(gold_scores).items()]
         lines += [""]
-    lines += ["## Verdicts", "", "| case_id | Verdict | Findings |", "|---|---|---|"]
+    groups = ("evidence", "reasoning", "decision", "trace")
+    lines += ["## Verdicts", "", "One overall verdict per case, then the verdict of each check group.", "",
+              "| case_id | Verdict | Evidence | Reasoning | Decision | Trace | Findings |",
+              "|---|---|---|---|---|---|---|"]
     for r in results:
         findings = [f"{group}: {msg}" for group, items in r["groups"].items() for _, msg in items]
         extra = ""
         if gold_scores and r["case_id"] in gold_scores:
             s = gold_scores[r["case_id"]]
             extra = f"allocations {'match' if s['allocations'] == 1 else 'DIFFER'} from the worked plan. "
-        lines.append(f"| {r['case_id']} | {r['verdict']} | {extra}{'; '.join(findings) or 'none'} |")
+        per_group = " | ".join(verdict(r["groups"][g]) for g in groups)
+        lines.append(f"| {r['case_id']} | {r['verdict']} | {per_group} | {extra}{'; '.join(findings) or 'none'} |")
     return "\n".join(lines) + "\n"
 
 

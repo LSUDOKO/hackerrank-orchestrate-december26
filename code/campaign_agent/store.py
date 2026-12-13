@@ -134,11 +134,12 @@ class DataStore:
     def peer_ads(self) -> list[dict]:
         return [r for r in self.tables["ads"] if r["ad_source"] == "peer"]
 
-    def media_file(self, ad_id: str) -> Path | None:
+    def media_files(self, ad_id: str) -> list[Path]:
+        """The ad's media files in order. A carousel lists one file per line of `media_path`.
+        A path that leaves the dataset folder is dropped; a missing file is kept for the caller to report."""
         ad = self.ads.get(ad_id)
         if not ad or not ad["media_path"]:
-            return None
-        path = (self.root / ad["media_path"]).resolve()
-        if self.root.resolve() not in path.parents:  # never follow a path out of the dataset
-            return None
-        return path if path.exists() else None
+            return []
+        root = self.root.resolve()
+        paths = [(self.root / rel.strip()).resolve() for rel in ad["media_path"].splitlines() if rel.strip()]
+        return [p for p in paths if root in p.parents]  # never follow a path out of the dataset

@@ -34,7 +34,7 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
 
    | Tool | What it does |
    |---|---|
-   | `view_creative` | Shows an image, or video frames at chosen seconds, each labelled with its timestamp (`media.py`, ffmpeg). |
+   | `view_creative` | Shows an image, every card of a carousel, or video frames at chosen seconds, each labelled with its timestamp (`media.py`, ffmpeg). A missing or unreadable file is reported as such, so the model judges that part from the copy only (D21). |
    | `get_records` | Returns raw rows by ID. |
    | `try_policy` | Shows the plan a policy produces. |
    | `submit_plan` | Submits the answer. |
@@ -117,7 +117,7 @@ python -m evaluation.main --sample   # sample run, also scored column by column 
 python -m evaluation.main --cases    # hand-checked scored cases in evaluation/cases.md
 ```
 
-The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or FAIL. It checks four things.
+The evaluator (`evaluation/checks.py`) gives one verdict per case: PASS, WARN or FAIL, plus one verdict for each of the four check groups (columns in `evaluation/evaluation.md`). It checks four things.
 
 - **Evidence.**
   - The request and every eligible scope are cited.

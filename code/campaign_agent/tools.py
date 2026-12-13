@@ -7,6 +7,7 @@ planner on the model's policy; the model never writes an allocation.
 from __future__ import annotations
 
 import json
+import subprocess
 
 from .facts import CaseFacts
 from .media import creative_blocks
@@ -226,11 +227,23 @@ def view_creative(store: DataStore, ad_id: str, seconds: list[float] | None) -> 
     ad = store.ads.get(ad_id)
     if not ad:
         return [{"type": "text", "text": f"No ad {ad_id}."}]
-    path = store.media_file(ad_id)
+    paths = store.media_files(ad_id)
     header = {"type": "text", "text": f"{ad_id} ({ad['brand']}, {ad['ad_source']}) copy: {ad['ad_copy']!r} CTA: {ad['cta']!r}"}
-    if path is None:
+    if not paths:
         return [header, {"type": "text", "text": "This ad has no media: it is text only."}]
-    return [header] + creative_blocks(path, seconds)
+    blocks = [header]
+    for i, path in enumerate(paths, 1):
+        label = f"Card {i} of {len(paths)}. " if len(paths) > 1 else ""
+        if not path.exists():
+            blocks.append({"type": "text", "text": f"{label}Media file {path.name} is missing: judge this part from the copy only."})
+            continue
+        try:
+            media = creative_blocks(path, seconds)
+        except (subprocess.SubprocessError, OSError, ValueError):  # ffmpeg/ffprobe failed or timed out
+            blocks.append({"type": "text", "text": f"{label}Media file {path.name} could not be read: judge this part from the copy only."})
+            continue
+        blocks += ([{"type": "text", "text": label.strip()}] if label else []) + media
+    return blocks
 
 
 def as_text(value: object) -> str:
