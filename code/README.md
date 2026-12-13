@@ -106,7 +106,7 @@ python main.py --offline       # no model: default rules only (valid output, low
 python main.py --cases case_82 case_293 --run try --out runs/try.csv
 ```
 
-- **Resuming.** A run resumes from `traces/<run>/`: each finished case's row is rebuilt from its saved accepted submission with the current code, with no model call (D20). Pass `--fresh` to start over; this also resets the usage ledger, so the usage report covers one run.
+- **Resuming.** A run resumes from `traces/<run>/`: each finished case's row is rebuilt from its saved accepted submission with the current planner and row builder, with no model call and no new gate round (D20). Pass `--fresh` to start over; this also resets the usage ledger, so the usage report covers one run.
 - **Parallelism.** `--workers` (default 6) sets how many requests run in parallel.
 
 ## Evaluate
