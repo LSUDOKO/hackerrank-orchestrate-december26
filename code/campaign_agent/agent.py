@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import json
+import re
 import time
+from datetime import date
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,8 +41,15 @@ class CaseResult:
     trace: dict = field(default_factory=dict)
 
 
-def finish_comparisons(raw: list[dict], unallocated: float) -> list[dict]:
-    """Shape comparisons for output; compute test cost and fit from the stated prices and dates."""
+def states_date(text: str, iso: str) -> bool:
+    """Whether the request names this date ("2026-01-31", "January 31" or "Jan 31")."""
+    d = date.fromisoformat(iso)
+    return iso in text or re.search(rf"\b({d:%B}|{d:%b})\.? {d.day}\b", text) is not None
+
+
+def finish_comparisons(raw: list[dict], unallocated: float, question: str) -> list[dict]:
+    """Shape comparisons for output; compute test cost and fit from the stated prices and dates.
+    `fits_deadline` appears only when the request itself names the date the result is needed by."""
     out = []
     for c in raw:
         if c["status"] == "analyzed":
@@ -53,7 +62,7 @@ def finish_comparisons(raw: list[dict], unallocated: float) -> list[dict]:
             cost = len(c["arms"]) * c["price_per_arm_usd"] + (c.get("one_time_fees_usd") or 0)
             item |= {"estimated_cost_usd": money(cost), "available_for_test_usd": money(unallocated),
                      "fits_budget": cost <= unallocated + EPS}
-        if c.get("result_needed_by") and c.get("result_ready_by"):
+        if c.get("result_needed_by") and c.get("result_ready_by") and states_date(question, c["result_needed_by"]):
             item |= {"result_ready_by": c["result_ready_by"], "result_needed_by": c["result_needed_by"],
                      "fits_deadline": c["result_ready_by"] <= c["result_needed_by"]}
         item["decision_rule"] = c.get("decision_rule") or ""
@@ -86,7 +95,9 @@ def gate(store: DataStore, index: SourceIndex, facts: CaseFacts, sub: dict) -> t
         if not index.visible(e["source_id"], facts):
             problems.append(f"evidence {e['source_id']} is unknown or published after {req.as_of}")
     for cr in sub.get("creative_recommendations") or []:
-        sid = cr.get("source_id")
+        aid, sid = cr.get("ad_variant_id"), cr.get("source_id")
+        if aid and aid not in store.ads:
+            problems.append(f"creative ad {aid} does not exist; use null for a new idea with no base ad")
         if sid and not index.visible(sid, facts):
             problems.append(f"creative source {sid} is unknown or published after {req.as_of}")
     if not (sub.get("rationale") or "").strip():
@@ -195,7 +206,7 @@ def _agent_row(session: Session) -> CaseResult | None:
     """The row built from an accepted submission, or None when it fails validation."""
     args, policy, plan = session.accepted
     written = {"creative_recommendations": args["creative_recommendations"],
-               "comparisons": finish_comparisons(args["comparisons"], plan.unallocated),
+               "comparisons": finish_comparisons(args["comparisons"], plan.unallocated, session.facts.request.question),
                "extra_evidence": args["extra_evidence"], "rationale": args["rationale"]}
     session.trace["submission"] = args
     row, dropped = build_row(session.store, session.index, session.facts, policy, plan, written)
@@ -220,6 +231,22 @@ def run_case(store: DataStore, index: SourceIndex, row: dict) -> CaseResult:
     session = Session(store, index, facts, trace)
     _converse(session)
     trace["finished"] = time.time()
+    return _result(session)
+
+
+def replay_case(store: DataStore, index: SourceIndex, row: dict, trace: dict) -> CaseResult:
+    """Rebuild a finished case's row with the current code from its saved accepted submission. No model call,
+    no new gate round: the submission the gate accepted then is rebuilt now, and a fallback case stays one."""
+    facts = build_case_facts(store, row)
+    session = Session(store, index, facts, dict(trace))
+    sub = trace.get("submission")
+    if trace.get("source") == "agent" and sub:
+        policy = to_policy(sub["policy"])
+        session.accepted = (sub, policy, greedy_plan(facts, policy))
+    return _result(session)
+
+
+def _result(session: Session) -> CaseResult:
     if session.accepted:
         try:
             result = _agent_row(session)

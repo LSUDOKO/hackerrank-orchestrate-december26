@@ -28,8 +28,8 @@ Read from the saved traces. A gate rejection is a `submit_plan` the code sent ba
 | comparison_kinds | 1.000 |
 | comparisons_present | 1.000 |
 | creative_present | 1.000 |
-| evidence_precision | 0.965 |
-| evidence_recall | 0.961 |
+| evidence_precision | 0.966 |
+| evidence_recall | 0.965 |
 | metrics | 1.000 |
 | unallocated | 1.000 |
 

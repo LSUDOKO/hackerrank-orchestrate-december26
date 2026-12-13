@@ -6,7 +6,8 @@
     python main.py --offline            # no model: default policy plan for every row
 
 Finished cases are kept in traces/<run>/<case_id>.json, so a rerun resumes where it
-stopped; pass --fresh to start over.
+stopped; pass --fresh to start over. A resumed case is rebuilt from its saved accepted
+submission with the current code, with no model call.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from campaign_agent import llm
-from campaign_agent.agent import run_case, save_trace
+from campaign_agent.agent import replay_case, run_case, save_trace
 from campaign_agent.answer import build_row, write_csv
 from campaign_agent.evidence import SourceIndex
 from campaign_agent.facts import build_case_facts
@@ -48,14 +49,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def resume(rows: list[dict], trace_dir: Path, args: argparse.Namespace) -> tuple[dict[str, dict], list[dict]]:
-    """Rows already saved in traces (kept unless --fresh or --offline), and the requests still to run."""
+def resume(store: DataStore, index: SourceIndex, rows: list[dict], trace_dir: Path,
+           args: argparse.Namespace) -> tuple[dict[str, dict], list[dict]]:
+    """Rows of cases already saved in traces, rebuilt with the current code from each saved submission
+    (kept unless --fresh or --offline), and the requests still to run."""
     done: dict[str, dict] = {}
     todo = []
     for r in rows:
         saved = trace_dir / f"{r['case_id']}.json"
         if saved.exists() and not args.fresh and not args.offline:
-            done[r["case_id"]] = json.loads(saved.read_text(encoding="utf-8"))["row"]
+            done[r["case_id"]] = replay_case(store, index, r, json.loads(saved.read_text(encoding="utf-8"))).row
         else:
             todo.append(r)
     return done, todo
@@ -104,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.fresh:
         usage_path.unlink(missing_ok=True)  # the usage report describes one run only
 
-    results, todo = resume(rows, trace_dir, args)
+    results, todo = resume(store, index, rows, trace_dir, args)
     print(f"{len(rows)} requests, {len(results)} resumed from traces, {len(todo)} to run", file=sys.stderr)
     started = time.time()
     if args.offline:

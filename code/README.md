@@ -83,7 +83,7 @@ request ─▶ case file (context.py) ─▶ Claude agent loop (agent.py)
   - what is held fixed;
   - a decision rule that names the primary result that would trigger a switch, and the secondary limit that must still hold.
 
-  When the request prices the arms or gives a date, code fills in the rest. `estimated_cost_usd` is arms × price per arm plus fees. `available_for_test_usd` is the budget left after the rollout allocations. `fits_budget` is set from those two. `fits_deadline` is set from the date the result would settle and the date it is needed by.
+  When the request prices the arms or gives a date, code fills in the rest. `estimated_cost_usd` is arms × price per arm plus fees. `available_for_test_usd` is the budget left after the rollout allocations. `fits_budget` is set from those two. `fits_deadline` is set from the date the result would settle and the date it is needed by, and only when the request names that date (D20).
 - **Not used for money.** Comparisons explain and plan; they never move rollout money. What-if questions ("if one more return", "if the pending result cleared") are answered in the rationale. The allocation stays on today's evidence.
 
 ## Setup
@@ -106,7 +106,7 @@ python main.py --offline       # no model: default rules only (valid output, low
 python main.py --cases case_82 case_293 --run try --out runs/try.csv
 ```
 
-- **Resuming.** A run resumes from `traces/<run>/`. Pass `--fresh` to start over; this also resets the usage ledger, so the usage report covers one run.
+- **Resuming.** A run resumes from `traces/<run>/`: each finished case's row is rebuilt from its saved accepted submission with the current code, with no model call (D20). Pass `--fresh` to start over; this also resets the usage ledger, so the usage report covers one run.
 - **Parallelism.** `--workers` (default 6) sets how many requests run in parallel.
 
 ## Evaluate
@@ -156,7 +156,7 @@ The submitted `output.csv` came from one `--fresh` run of all 500 scored request
 | Cases where the gate sent a plan back and the model fixed it | 21 |
 | Model calls, tokens, cost | 1,182 calls; 14.8 M tokens; $31.66 ($0.063 per request), all segments including the D17 and D19 reruns |
 | Refusals, refusal fallbacks | 0, 0 |
-| Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.961, precision 0.965 |
+| Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.965, precision 0.966 |
 | Hand-checked scored cases (`evaluation/cases.md`) | 10 / 10 |
 
 The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the creative-reference check, which only accepted a reference that was exactly an ad copy line. All 17 were then read by eye against the ad copy and the images. Every one was grounded: it quoted the copy inside a sentence, quoted a peer ad's copy (checked word for word), or described on-image text that is in the image. The check was relaxed to accept those three forms. No row was changed for this.
@@ -167,7 +167,7 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 - No scored trace ended with gate problems or a validation problem, so the stricter paths would not have changed any row.
 - Three sample cases were rerun live through the new loop and matched the worked plans.
 
-**Later fixes (D17 to D19).** A data audit found that the agent refused every peer engagement target, even where the extract measures the same event, definition, window and scope as the client's delivery. Code now computes that comparability and states it in the case file. It runs for a named delivery outside the request's own case scopes, which changed the case file of exactly 17 requests; they were rerun, and their allocations, unallocated budget and metrics did not change. The robustness fixes of D18 change no case file and no row. For D19, at the user's decision, the 30 "what can we claim and where could we repeat it?" requests get a code-stated follow-up rule in their case file; exactly those 30 were rerun, and their allocations, unallocated budget and metrics did not change.
+**Later fixes (D17 to D20).** A data audit found that the agent refused every peer engagement target, even where the extract measures the same event, definition, window and scope as the client's delivery. Code now computes that comparability and states it in the case file. It runs for a named delivery outside the request's own case scopes, which changed the case file of exactly 17 requests; they were rerun, and their allocations, unallocated budget and metrics did not change. The robustness fixes of D18 change no case file and no row. For D19, at the user's decision, the 30 "what can we claim and where could we repeat it?" requests get a code-stated follow-up rule in their case file; exactly those 30 were rerun, and their allocations, unallocated budget and metrics did not change. D20 enforces the output-format rules where the row is built and rebuilds resumed rows with the current code: no model call, and only 9 cells changed (`fits_deadline` dropped where the request names no result date, and creative sources added to the evidence refs).
 
 ## Failures found during development, and their fixes
 
@@ -188,11 +188,11 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
   - Allocations vary only through the policy: which exclusions, caps, values and options the model reads from the text. The numbers are always computed by code.
   - In development, the full sample set gave 36/37, then 37/37 on reruns. The variance was in one request each time; see `docs/DECISIONS.md` D10 and D11.
   - Wording of rationales, comparisons and creatives changes from run to run.
-- **Measured on the scored set.** After submission prep, a second, independent `--fresh` run of all 500 scored requests (1,087 calls, $27.83, not included in the totals above; it is kept outside `code/`) was compared with `output.csv`. The replica predates D17 and D19; the figures below compare it with the current file, which includes the 17 rows rerun for D17 and the 30 rerun for D19:
+- **Measured on the scored set.** After submission prep, a second, independent `--fresh` run of all 500 scored requests (1,087 calls, $27.83, not included in the totals above; it is kept outside `code/`) was compared with `output.csv`. The replica predates D17 and D19; the figures below compare it with the current file, which includes the 17 rows rerun for D17, the 30 rerun for D19 and the 9 cells D20 rebuilt:
   - allocations, unallocated budget and every decision metric agree on 500 of 500 rows;
   - the evidence-ref sets (by source ID) are identical on 338 rows (349 before D17 and D19), and no rationale is word-for-word the same;
   - before D19, comparisons or creative recommendations differed on 6 rows, 4 of them in the 30 "where could we repeat it" requests: one run added a proposed follow-up test where the other gave the analyzed test alone. That family was the least stable part of the output. D19 now gives it a code-stated rule, and all 30 rows carry a follow-up test; a second run of the 30 matched on all 30 (shape, decision fields, target ad and the element the test changes). The other two (case_219, case_642) are outside the family: only the submitted run proposed the follow-up the case_219 question asks about, and only it wrote the case_642 analyzed comparison.
-- **Resumed runs.** A resumed run keeps the rows already saved in `traces/`. A `--fresh` run can differ in those rows.
+- **Resumed runs.** A resumed run keeps the model's saved submissions in `traces/` and rebuilds their rows with the current code. A `--fresh` run can differ in those rows.
 - **Fallback rows.** Rows from the fallback or offline path are deterministic.
 - **Refusal fallback.** If the main model declines a request, the API re-runs it on a fallback model ("server-side fallback", `fallbacks="default"`). The usage report counts such calls.
 

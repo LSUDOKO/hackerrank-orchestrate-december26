@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import re
 
+from campaign_agent.agent import states_date
+from campaign_agent.answer import metric_status_problems
 from campaign_agent.context import REPEAT_QUESTION, case_file
 from campaign_agent.evidence import SourceIndex
 from campaign_agent.facts import CaseFacts
@@ -43,6 +45,9 @@ def evidence_checks(store: DataStore, index: SourceIndex, facts: CaseFacts, row:
             out.append(("fail", f"cites {rid}, unknown or published after the cutoff {facts.request.as_of}"))
     if len(ids) != len(set(ids)):
         out.append(("warn", "duplicate citations"))
+    for cr in _cell(row, "creative_recommendations_json"):
+        if cr.get("source_id") and cr["source_id"] not in ids:
+            out.append(("fail", f"creative source {cr['source_id']} is not in evidence_refs_json"))
     return out
 
 
@@ -95,7 +100,10 @@ def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated:
             out.append(("fail", f"{m['ad_variant_id']} spend {m['spend_usd']} but the delivery rows sum to {spend}"))
         if outcomes is not None and m.get("qualifying_outcomes") not in (None, outcomes):
             out.append(("warn", f"{m['ad_variant_id']} outcomes {m['qualifying_outcomes']} vs latest raw reports {outcomes}"))
+    out += [("fail", p) for p in metric_status_problems(_cell(row, "decision_metrics_json"))]
     for cr in _cell(row, "creative_recommendations_json"):
+        if cr.get("ad_variant_id") and cr["ad_variant_id"] not in store.ads:
+            out.append(("fail", f"creative ad {cr['ad_variant_id']} does not exist (a new idea takes a null ad ID)"))
         ad = store.ads.get(cr.get("ad_variant_id") or "")
         if ad and not _grounded_reference(store, cr):
             out.append(("warn", f"creative reference for {ad['ad_id']} is not a copy line, timestamp or image detail"))
@@ -114,6 +122,8 @@ def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated:
                     out.append(("fail", "available_for_test_usd differs from the unallocated budget"))
                 if c["fits_budget"] != (c["estimated_cost_usd"] <= c["available_for_test_usd"] + 1e-6):
                     out.append(("fail", "fits_budget contradicts the cost and the money available"))
+            if "fits_deadline" in c and not states_date(facts.request.question, c["result_needed_by"]):
+                out.append(("fail", "fits_deadline given but the request names no result date"))
     question = facts.request.question.lower()
     priced = re.search(r"\$\d+[^.]*\b(per|each|an?)\s+arm|per-arm", question)
     if priced and not any("estimated_cost_usd" in c for c in _cell(row, "comparisons_json")):

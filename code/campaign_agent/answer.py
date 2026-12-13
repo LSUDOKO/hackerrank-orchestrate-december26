@@ -28,7 +28,10 @@ def build_row(store: DataStore, index: SourceIndex, facts: CaseFacts, policy: Po
               written: dict | None = None) -> tuple[dict, list[str]]:
     """Return the CSV row and the notes the gate should see (dropped citations etc.)."""
     written = written or {}
-    refs, dropped = evidence_refs(store, index, facts, plan.allocations, written.get("extra_evidence"))
+    # A creative recommendation's source record is cited too, so its reference is backed in evidence_refs_json.
+    cited = [{"source_id": cr["source_id"], "detail": cr.get("reference") or cr.get("proposed_change") or ""}
+             for cr in written.get("creative_recommendations", []) if cr.get("source_id")]
+    refs, dropped = evidence_refs(store, index, facts, plan.allocations, (written.get("extra_evidence") or []) + cited)
     row = {
         "case_id": facts.request.case_id,
         "allocations_json": dumps(plan.allocations),
@@ -64,6 +67,7 @@ def validate_row(row: dict, facts: CaseFacts, policy: Policy) -> list[str]:
                 problems.append(f"{col} is not a JSON array")
         except (TypeError, ValueError):
             problems.append(f"{col} is not valid JSON")
+    problems += metric_status_problems(json.loads(row["decision_metrics_json"]))
     allocations = json.loads(row["allocations_json"])
     problems += check_allocations(facts, allocations, policy)
     spent = sum(a["allocation_usd"] for a in allocations)
@@ -71,6 +75,26 @@ def validate_row(row: dict, facts: CaseFacts, policy: Policy) -> list[str]:
         problems.append("allocations plus unallocated budget do not equal the budget")
     if not row["rationale"]:
         problems.append("empty rationale")
+    return problems
+
+
+STATUSES = {"confirmed", "pending", "unavailable", "partial_window", "projected"}
+
+
+def metric_status_problems(metrics: list[dict]) -> list[str]:
+    """A pending or unavailable value is null, never 0; a confirmed value is a number (0 only when measured)."""
+    problems = []
+    for m in metrics:
+        for side in ("primary", "secondary"):
+            v, status = m[side]["value"], m[side]["status"]
+            if status not in STATUSES:
+                problems.append(f"{m['ad_variant_id']} {side} status {status!r} is not allowed")
+            elif status in ("pending", "unavailable") and v is not None:
+                problems.append(f"{m['ad_variant_id']} {side} is {status} but has value {v}")
+            elif status == "confirmed" and v is None:
+                problems.append(f"{m['ad_variant_id']} {side} is confirmed with no value")
+        if (m["secondary"]["value"] is None) != (m["secondary"]["meets_limit"] is None):
+            problems.append(f"{m['ad_variant_id']} meets_limit must be null exactly when the secondary value is")
     return problems
 
 
