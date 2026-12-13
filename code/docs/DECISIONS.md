@@ -6,6 +6,46 @@ On 2026-12-12 the user delegated the three open design decisions to the agent ("
 own choice and choose the one which is the best ... just best solution"). Entries marked
 **agent choice (delegated)** were made under that delegation.
 
+## Cross-cutting principles (written 2026-12-13 at the user's request)
+
+These two principles run through D1 to D19. The entries below keep their original wording, measurements and attribution; this section states the principles and shows where each decision applies them.
+
+**P1. Numbers and the cutoff are computed in code, never by the model.** Spend, qualifying outcomes, primary and secondary rates, the secondary limit check and the `as_of` filter all live in `facts.py`, `evidence.py` and `planner.py`. The model reads prose and writes a policy (exclusions with quotes, caps, unit values, booking options); it never writes a rate, a total or a date comparison that reaches the output.
+- *Rejected:* letting the model compute ratios and filter dates in context.
+- *Failure mode it prevents:* arithmetic drift on long tables, rounding a rate across the limit, counting a report published after the cutoff, or reading a later "signed review" before it is visible. Each of these silently changes which ad passes the limit.
+- *Cost of the choice:* a rule the code does not model (a new cutoff convention, an unusual unit) is applied wrong for every row until the code changes; the model cannot patch it in context. The gate (D13) and the evaluator (D14) are where such gaps surface.
+- *Measured:* the cutoff rules reproduce 37/37 sample allocations and every sample decision-metric value (D4, D7); sample metrics score 1.000.
+
+**P2. The secondary limit and eligibility are hard gates; money with no passing home stays unallocated.** A pair is a candidate only if its scope is eligible and its visible secondary rate passes the limit (`passes()`, with `RATE_EPS` so a rate exactly at the limit passes). The planner fills only those pairs; whatever budget is left is `unallocated_budget_usd`.
+- *Rejected:* spending part of the budget on the least-bad or borderline ad.
+- *Failure mode it prevents:* a plan that breaks the client's stated limit, which the statement scores as a decision failure ("respect eligibility, budget, and the secondary metric limit"), and funding on a projection the data does not support.
+- *Cost of the choice:* when the limit is close and the evidence thin, the client gets an unspent budget rather than a small test spend. The rationale says what would change the plan, and a proposed test (not an allocation) carries the borderline idea.
+- *Measured:* the samples expect unallocated money in 26 of 37 rows and no allocation in 2 (case_13, case_34); the submitted output has unallocated money in 149 of 500 rows and no allocation in 4.
+
+**Where each decision stands**
+
+| Decision | Relation to P1 / P2 |
+|---|---|
+| D1 | The architecture that enforces both: the model writes a policy, code computes and gates. |
+| D2 | Model choice; neutral to P1/P2. The model is used for reading prose and media, not arithmetic. |
+| D3 | P2 directly: no passing candidate means the budget stays unallocated. |
+| D4 | P1 directly: the cutoff rules, in code. |
+| D5 | P1: the fill order and every cap are computed, not judged. |
+| D6 | P1 and P2: booking options are solved exactly with fractions, and each option must pass the limit. |
+| D7 | P1: the decision metrics come from the facts layer. |
+| D8 | P1: the core evidence refs are computed; model-cited extras are kept only if they exist and were visible by the cutoff. |
+| D9 | Supports P1: because the schemas are not strict, code (`to_policy()` and the gate) validates every policy input. |
+| D10 | P2: a hypothetical never moves money; only today's visible evidence does. |
+| D11 | Limits model judgment: an exclusion counts only with a word-for-word quote. |
+| D12 | Verification of P1/P2 on scored families with no answer key. |
+| D13 | Enforcement: a plan that still fails the gate is replaced by the always-valid default plan. |
+| D14 | Verification: the evaluator rechecks the gate's rules from the trace. |
+| D15 | P1: an operational export is not counted as a confirmed outcome. |
+| D16 | Process rule; no row is chosen by hand between stochastic runs. |
+| D17 | P1: benchmark comparability and the target rate are computed in code. |
+| D18 | Robustness of the code paths behind P1/P2; no row changed. |
+| D19 | Text fields only; allocations and metrics unchanged (P1/P2 untouched). |
+
 ## D1. Architecture: model-written policy + deterministic planner + gate
 
 Chose a Claude agent with read-only data tools that writes a structured per-case *policy*.
