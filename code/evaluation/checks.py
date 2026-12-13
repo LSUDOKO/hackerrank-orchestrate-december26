@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 
-from campaign_agent.context import case_file
+from campaign_agent.context import REPEAT_QUESTION, case_file
 from campaign_agent.evidence import SourceIndex
 from campaign_agent.facts import CaseFacts
 from campaign_agent.planner import Policy, check_allocations, greedy_plan
@@ -118,6 +118,11 @@ def reasoning_checks(store: DataStore, facts: CaseFacts, row: dict, unallocated:
     priced = re.search(r"\$\d+[^.]*\b(per|each|an?)\s+arm|per-arm", question)
     if priced and not any("estimated_cost_usd" in c for c in _cell(row, "comparisons_json")):
         out.append(("warn", "the request prices a test arm but no proposed test carries cost fields"))
+    proposed = [c for c in _cell(row, "comparisons_json") if c["status"] == "proposed"]
+    if proposed and len(_cell(row, "creative_recommendations_json")) != 1:
+        out.append(("warn", "a proposed test should come with exactly one creative recommendation"))
+    if REPEAT_QUESTION.search(question) and not proposed:
+        out.append(("warn", "the request asks where to repeat the edit but no follow-up test is proposed (D19)"))
     written = row["creative_recommendations_json"] + row["comparisons_json"] + row["rationale"]
     if PLAYBACK_QUESTION.search(question) and not TIME_BOUND.search(written):
         out.append(("warn", "the request depends on which portion played but no window bounds are given"))

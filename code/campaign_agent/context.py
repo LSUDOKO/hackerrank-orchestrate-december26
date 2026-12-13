@@ -12,6 +12,7 @@ from .facts import CaseFacts, Request, applicable_limit
 from .planner import Policy, block_reason, greedy_plan, primary_value, ties
 from .store import DataStore
 
+REPEAT_QUESTION = re.compile(r"where could we repeat it", re.I)
 ID_PATTERN = re.compile(r"\b(?:delivery|ad|scope|ab-test|outcome-report|secondary-report|ad-limit|video-segment)_\d+\b")
 
 
@@ -175,6 +176,21 @@ def _related_section(store: DataStore, facts: CaseFacts, ad_ids: set[str], deliv
     return ["## Referenced and peer records"] + extra if extra else []
 
 
+def _follow_up_section(store: DataStore, facts: CaseFacts) -> list[str]:
+    """A request asking where a credited edit could be repeated gets a follow-up test as well (D19)."""
+    req = facts.request
+    tests = sorted({ab["comparison_id"] for s in facts.scopes for d in store.deliveries_by_scope.get(s["scope_id"], [])
+                    for ab in store.ab_by_delivery.get(d["delivery_id"], []) if ab["reported_on"] <= req.as_of})
+    if not REPEAT_QUESTION.search(req.question) or not tests:
+        return []
+    return ["## Follow-up test (code)",
+            f"The question asks where the credited edit could be repeated, and {', '.join(tests)} is the completed test. "
+            "Besides the analyzed comparison, give one proposed comparison and one creative recommendation for the ad it "
+            "would change. If the completed test changed one element, propose repeating that edit as a test on the "
+            "comparable ad in the case scope where it is untested. If it changed several, propose a test that changes "
+            "only one of them, so the credit can be isolated. A proposed test is a plan for later: it moves no money today."]
+
+
 def _defaults_section(facts: CaseFacts) -> list[str]:
     """What code's default rules make of each pair, so the model sees what its policy changes."""
     req = facts.request
@@ -203,5 +219,6 @@ def case_file(store: DataStore, facts: CaseFacts) -> str:
         _related_section(store, facts, ad_ids, delivery_ids),
         ["## Ads (open media with view_creative)"] + [_ad_line(store, a) for a in sorted(ad_ids)],
         _defaults_section(facts),
+        _follow_up_section(store, facts),
     ]
     return "\n\n".join("\n".join(s) for s in sections if s)

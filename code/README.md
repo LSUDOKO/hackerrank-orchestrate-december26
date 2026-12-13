@@ -154,7 +154,7 @@ The submitted `output.csv` came from one `--fresh` run of all 500 scored request
 | Rows written by the agent / by the fallback | 500 / 0 |
 | Evaluator verdicts | 500 PASS, 0 WARN, 0 FAIL |
 | Cases where the gate sent a plan back and the model fixed it | 21 |
-| Model calls, tokens, cost | 1,118 calls; 13.9 M tokens; $29.20 ($0.058 per request), all segments including the D17 rerun |
+| Model calls, tokens, cost | 1,182 calls; 14.8 M tokens; $31.66 ($0.063 per request), all segments including the D17 and D19 reruns |
 | Refusals, refusal fallbacks | 0, 0 |
 | Sample requests against the worked plans | allocations, unallocated and metrics 1.000; evidence recall 0.961, precision 0.965 |
 | Hand-checked scored cases (`evaluation/cases.md`) | 10 / 10 |
@@ -167,7 +167,7 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 - No scored trace ended with gate problems or a validation problem, so the stricter paths would not have changed any row.
 - Three sample cases were rerun live through the new loop and matched the worked plans.
 
-**Later fixes (D17, D18).** A data audit found that the agent refused every peer engagement target, even where the extract measures the same event, definition, window and scope as the client's delivery. Code now computes that comparability and states it in the case file. It runs for a named delivery outside the request's own case scopes, which changed the case file of exactly 17 requests; they were rerun, and their allocations, unallocated budget and metrics did not change. The robustness fixes of D18 change no case file and no row.
+**Later fixes (D17 to D19).** A data audit found that the agent refused every peer engagement target, even where the extract measures the same event, definition, window and scope as the client's delivery. Code now computes that comparability and states it in the case file. It runs for a named delivery outside the request's own case scopes, which changed the case file of exactly 17 requests; they were rerun, and their allocations, unallocated budget and metrics did not change. The robustness fixes of D18 change no case file and no row. For D19, at the user's decision, the 30 "what can we claim and where could we repeat it?" requests get a code-stated follow-up rule in their case file; exactly those 30 were rerun, and their allocations, unallocated budget and metrics did not change.
 
 ## Failures found during development, and their fixes
 
@@ -179,6 +179,7 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
 | case_08 and case_25 ran out of turns | The quote check raised on an ad with no copy; the model kept resubmitting | Guard for empty text, and stop after three `submit_plan` errors |
 | `cases.md` header parsed as a case | Parser read every table row | Only rows whose first cell is a case ID |
 | case_164 and case_323 reported 27 outcomes for ad_01; the signed counts were 23 and 13 | The latest snapshot by date was an operational dashboard export, and the evaluator made the same assumption | Operational exports are never confirmed counts, in both paths; the two cases were rerun (D15) |
+| 28 of 30 "where could we repeat it" requests gave the analyzed test alone, and a second run differed on 4 | No rule decided whether "where could we repeat it" asks for a follow-up test | The case file states the follow-up rule for this family; all 30 rerun (D19) |
 | All 19 "set an engagement target from <peer>" requests answered no, 9 of them wrongly | The prompt's "a peer creative is a source of ideas only" outweighed the statement's "a benchmark when comparable" | Comparability is computed in code and stated in the case file; the 17 affected requests were rerun (D17) |
 
 ## Nondeterminism
@@ -187,11 +188,10 @@ The first evaluation of that run gave 483 PASS and 17 WARN. Every WARN was the c
   - Allocations vary only through the policy: which exclusions, caps, values and options the model reads from the text. The numbers are always computed by code.
   - In development, the full sample set gave 36/37, then 37/37 on reruns. The variance was in one request each time; see `docs/DECISIONS.md` D10 and D11.
   - Wording of rationales, comparisons and creatives changes from run to run.
-- **Measured on the scored set.** After submission prep, a second, independent `--fresh` run of all 500 scored requests (1,087 calls, $27.83, not included in the totals above; it is kept outside `code/`) was compared with `output.csv`. The replica predates D17; the figures below compare it with the current file, which includes the 17 rows rerun for D17:
+- **Measured on the scored set.** After submission prep, a second, independent `--fresh` run of all 500 scored requests (1,087 calls, $27.83, not included in the totals above; it is kept outside `code/`) was compared with `output.csv`. The replica predates D17 and D19; the figures below compare it with the current file, which includes the 17 rows rerun for D17 and the 30 rerun for D19:
   - allocations, unallocated budget and every decision metric agree on 500 of 500 rows;
-  - the evidence-ref sets (by source ID) are identical on 342 rows (349 before D17), and no rationale is word-for-word the same;
-  - comparisons or creative recommendations differ on 6 rows. Four (case_41, case_47, case_166, case_539) ask "what can we claim and where could we repeat it?", and one run added a proposed follow-up test with a creative recommendation where the other gave the analyzed test alone. In case_219 only the submitted run proposed the follow-up test the question asks about; in case_642 only the submitted run wrote the analyzed comparison.
-  - The 32 "where could we repeat it" requests have no sample. The statement asks for a proposed test "when more evidence would change the decision", which these questions do not clearly say. 27 to 29 of the 32 rows in each run give the analyzed test alone. This field is the least stable part of the output.
+  - the evidence-ref sets (by source ID) are identical on 338 rows (349 before D17 and D19), and no rationale is word-for-word the same;
+  - before D19, comparisons or creative recommendations differed on 6 rows, 4 of them in the 30 "where could we repeat it" requests: one run added a proposed follow-up test where the other gave the analyzed test alone. That family was the least stable part of the output. D19 now gives it a code-stated rule, and all 30 rows carry a follow-up test. The other two (case_219, case_642) are outside the family: only the submitted run proposed the follow-up the case_219 question asks about, and only it wrote the case_642 analyzed comparison.
 - **Resumed runs.** A resumed run keeps the rows already saved in `traces/`. A `--fresh` run can differ in those rows.
 - **Fallback rows.** Rows from the fallback or offline path are deterministic.
 - **Refusal fallback.** If the main model declines a request, the API re-runs it on a fallback model ("server-side fallback", `fallbacks="default"`). The usage report counts such calls.
